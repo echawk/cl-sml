@@ -15,7 +15,8 @@ struct
 
   fun tabulate(n, f)        = fromList(List.tabulate(n, f))
 
-  fun update(vec, i, x)     = tabulate(length vec,
+  fun update(vec, i, x)     = if i < 0 orelse i >= length vec then raise Subscript
+                              else tabulate(length vec,
                                 fn i' => if i = i' then x else sub(vec, i'))
 
   fun foldli f init vec     = foldli'(f, init, vec, 0)

@@ -19,24 +19,21 @@ struct
   val str                     = use{b = "String.str"} : char -> string
   val op^                     = use{b = "String.^"} : string * string -> string
 
-  fun concat nil              = ""
-    | concat(s::l)            = s ^ concat l
+  (* cl-sml: concat, implode and substring are primitives; HaMLet's build
+   * their results one string at a time, in quadratic time. *)
+  fun concat l                = (use{b = "String.concat"} : string list -> string) l
 
   fun concatWith s nil        = ""
-    | concatWith s (s'::nil)  = s'
-    | concatWith s (s'::l)    = s' ^ s ^ concatWith s l
+    | concatWith s (s'::l)    =
+        concat(s' :: List.foldr (fn (s'', l') => s :: s'' :: l') nil l)
 
-  fun implode l               = concat(List.map str l)
+  fun implode l               = (use{b = "String.implode"} : char list -> string) l
   fun explode s               = explode'(s, size s - 1, nil)
   and explode'(s, i, l)       = if i < 0 then l else
                                 explode'(s, i - 1, sub(s, i)::l)
 
-  fun substring(s, i, j)      = (if i < 0 orelse j < 0 orelse size s < i + j
-                                 then raise Subscript
-                                 else substring'(s, i, i - 1 + j, nil)
-                                ) handle Overflow => raise Subscript
-  and substring'(s, i, j, cs) = if i > j then implode cs else
-                                substring'(s, i, j - 1, sub(s, j)::cs)
+  fun substring x             =
+      (use{b = "String.substring"} : string * int * int -> string) x
 
   fun extract(s, i, NONE)     = if i < 0 orelse i > size s
                                 then raise Subscript

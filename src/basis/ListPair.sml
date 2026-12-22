@@ -8,12 +8,15 @@ structure ListPair :> LIST_PAIR =
 struct
   exception UnequalLengths
 
-  fun zip(x1::l1', x2::l2')          = (x1, x2)::zip(l1', l2')
-    | zip( _,      _)                = nil
+  (* cl-sml: iterative, as in List *)
+  fun zip(l1, l2)                    = zip'(l1, l2, nil)
+  and zip'(x1::l1', x2::l2', l)      = zip'(l1', l2', (x1, x2)::l)
+    | zip'( _,      _,       l)      = List.rev l
 
-  fun zipEq(x1::l1', x2::l2')        = (x1, x2)::zipEq(l1', l2')
-    | zipEq(  nil,     nil  )        = nil
-    | zipEq      _                   = raise UnequalLengths
+  fun zipEq(l1, l2)                  = zipEq'(l1, l2, nil)
+  and zipEq'(x1::l1', x2::l2', l)    = zipEq'(l1', l2', (x1, x2)::l)
+    | zipEq'(  nil,     nil,   l)    = List.rev l
+    | zipEq'      _                  = raise UnequalLengths
 
   fun unzip l                        = unzip'(l, nil, nil)
   and unzip'((x1, x2)::l', l1, l2)   = unzip'(l', x1::l1, x2::l2)
@@ -26,21 +29,22 @@ struct
     | appEq f (nil,     nil)         = ()
     | appEq f _                      = raise UnequalLengths
 
-  fun mapEq f (x1::l1', x2::l2')     = f(x1, x2) :: mapEq f (l1', l2')
-    | mapEq f (nil,     nil)         = nil
-    | mapEq f _                      = raise UnequalLengths
+  fun mapEq f (l1, l2)               = mapEq'(f, l1, l2, nil)
+  and mapEq'(f, x1::l1', x2::l2', l) = mapEq'(f, l1', l2', f(x1, x2) :: l)
+    | mapEq'(f, nil,     nil,     l) = List.rev l
+    | mapEq' _                       = raise UnequalLengths
 
   fun nonflat f                      = fn ((a, b), c) => f(a, b, c)
-  fun foldl f c (l1, l2)             = List.foldl (nonflat f) c (zip(l1, l2))
+  fun foldl f c (x1::l1', x2::l2')   = foldl f (f(x1, x2, c)) (l1', l2')
+    | foldl f c _                    = c
   fun foldr f c (l1, l2)             = List.foldr (nonflat f) c (zip(l1, l2))
 
   fun foldlEq f c (x1::l1', x2::l2') = foldlEq f (f(x1, x2, c)) (l1', l2')
     | foldlEq f c (nil,     nil)     = c
     | foldlEq f c _                  = raise UnequalLengths
 
-  fun foldrEq f c (x1::l1', x2::l2') = f(x1, x2, foldrEq f c (l1', l2'))
-    | foldrEq f c (nil,     nil)     = c
-    | foldrEq f c _                  = raise UnequalLengths
+  fun foldrEq f c (l1, l2)           = List.foldl (nonflat f) c
+                                         (List.rev(zipEq(l1, l2)))
 
   fun all    f (l1, l2)              = List.all f (zip(l1, l2))
   fun exists f (l1, l2)              = List.exists f (zip(l1, l2))

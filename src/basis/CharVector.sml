@@ -20,7 +20,8 @@ struct
   val fromList = use{b = "CharVector.fromList"} : elem list-> vector
   fun tabulate(n, f) = fromList(List.tabulate(n, f))
   fun update(vec, i, x) =
-      tabulate(length vec, fn j => if j = i then x else sub(vec, i))
+      if i < 0 orelse i >= length vec then raise Subscript
+      else tabulate(length vec, fn j => if j = i then x else sub(vec, j))
 
   fun appi  f  vec          = appi'(f, vec, 0)
   and appi'(f, vec, i)      = if i = length vec then () else

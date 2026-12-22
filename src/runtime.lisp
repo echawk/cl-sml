@@ -1640,6 +1640,29 @@ infinities."
 (defun sml-concat (strings)
   (apply #'concatenate 'string strings))
 
+(defun sml-string-concat (strings)
+  "String.concat: the strings in the list STRINGS, copied once each."
+  (let ((size 0))
+    (declare (type (integer 0) size))
+    (dolist (string strings)
+      (incf size (length (the string string))))
+    (unless (< size array-dimension-limit)
+      (sml-raise-named-exception "Size"))
+    (let ((result (make-string size))
+          (start 0))
+      (declare (fixnum start))
+      (dolist (string strings result)
+        (replace result (the sml-string string) :start1 start)
+        (incf start (length (the sml-string string)))))))
+
+(defun sml-substring (string start size)
+  "String.substring: a fresh string of SIZE characters of STRING from START."
+  (let ((length (length (the string string))))
+    ;; Not START + SIZE, which may be beyond Int's range.
+    (if (and (<= 0 start length) (<= 0 size (- length start)))
+        (subseq string start (+ start size))
+        (sml-raise-named-exception "Subscript"))))
+
 (defun sml-size (string)
   (length string))
 
@@ -2593,6 +2616,12 @@ name, for `use{b = NAME}'.")
                                        (sml-sequence-sub (sml-tuple-first tuple) (sml-tuple-second tuple))))
                     ("String.str" . ,#'sml-str)
                     ("String.^" . ,#'sml-op-^)
+                    ("String.concat" . ,#'sml-string-concat)
+                    ("String.implode" . ,#'sml-implode)
+                    ("String.substring" . ,(lambda (tuple)
+                                             (sml-substring (sml-tuple-ref tuple 1)
+                                                            (sml-tuple-ref tuple 2)
+                                                            (sml-tuple-ref tuple 3))))
                     ("Char.ord" . ,#'sml-ord)
                     ("Char.chr" . ,#'sml-chr)
                     ("Int.precision" . ,(sml-constant-primitive (sml-some-value 63)))

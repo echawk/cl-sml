@@ -37,18 +37,22 @@ struct
   and rev'(nil, xs)           = xs
     | rev'(x::l', xs)         = rev'(l', x::xs)
 
-  fun   nil    @ l2           = l2
-    | (x::l1') @ l2           = x :: l1' @ l2
-
   fun revAppend( nil,   l2)   = l2
     | revAppend(x::l1', l2)   = revAppend(l1', x::l2)
 
-  fun concat nil              = nil
-    | concat(xs::l')          = xs @ concat l'
+  (* cl-sml: the functions that build a list do it in reverse and then
+   * reverse it.  HaMLet's recur to the end of the list first, which takes
+   * stack in proportion and more time. *)
+  fun l1 @ l2                 = revAppend(rev l1, l2)
 
-  fun take(l,     0)          = nil
-    | take(x::l', i)          = x :: take(l', i - 1)
-    | take(nil,   i)          = raise Subscript
+  fun concat l                = concat'(rev l, nil)
+  and concat'(nil, xs)        = xs
+    | concat'(xs::l', xs')    = concat'(l', xs @ xs')
+
+  fun take(l, i)              = take'(l, i, nil)
+  and take'(l,     0, xs)     = rev xs
+    | take'(x::l', i, xs)     = take'(l', i - 1, x::xs)
+    | take'(nil,   i, xs)     = raise Subscript
 
   fun drop(l,     0)          = l
     | drop(x::l', i)          = drop(l', i - 1)
@@ -57,29 +61,32 @@ struct
   fun app f nil               = ()
     | app f (x::l')           = (f x ; app f l')
 
-  fun map f nil               = nil
-    | map f (x::l')           = f x :: map f l'
+  fun map f l                 = map'(f, l, nil)
+  and map'(f, nil,   ys)      = rev ys
+    | map'(f, x::l', ys)      = map'(f, l', f x :: ys)
 
-  fun mapPartial f nil        = nil
-    | mapPartial f (x::l')    = case f x of
-                                  NONE   => mapPartial f l'
-                                | SOME y => y :: mapPartial f l'
+  fun mapPartial f l          = mapPartial'(f, l, nil)
+  and mapPartial'(f, nil,   ys) = rev ys
+    | mapPartial'(f, x::l', ys) = case f x of
+                                    NONE   => mapPartial'(f, l', ys)
+                                  | SOME y => mapPartial'(f, l', y::ys)
 
   fun find f nil              = NONE
     | find f (x::l')          = if f x then SOME x else find f l'
 
-  fun filter f nil            = nil
-    | filter f (x::l')        = if f x then x :: filter f l' else filter f l'
+  fun filter f l              = filter'(f, l, nil)
+  and filter'(f, nil,   xs)   = rev xs
+    | filter'(f, x::l', xs)   = filter'(f, l', if f x then x::xs else xs)
 
-  fun partition f nil         = (nil, nil)
-    | partition f (x::l')     = let val (l1, l2) = partition f l'
-                                in if f x then (x::l1, l2) else (l1, x::l2) end
+  fun partition f l           = partition'(f, l, nil, nil)
+  and partition'(f, nil,   l1, l2) = (rev l1, rev l2)
+    | partition'(f, x::l', l1, l2) = if f x then partition'(f, l', x::l1, l2)
+                                     else partition'(f, l', l1, x::l2)
 
   fun foldl f b nil           = b
     | foldl f b (x::l')       = foldl f (f(x, b)) l'
 
-  fun foldr f b nil           = b
-    | foldr f b (x::l')       = f(x, foldr f b l')
+  fun foldr f b l             = foldl f b (rev l)
 
   fun exists f nil            = false
     | exists f (x::l')        = f x orelse exists f l'

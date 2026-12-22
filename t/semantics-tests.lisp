@@ -1026,3 +1026,60 @@ parameters are declared.")
                            | sum n (a, b) = sum (n - 1) (b, a + 1)
                          val _ = print (String.concatWith \" \" (map (fn f => Int.toString (f ())) fs)
                                         ^ \" | \" ^ Int.toString (sum 5 (x, y) - 1))"))))
+
+;;; The Basis's containers, compiled with the checker's types
+;;; (*SML-TYPED-BASIS-FILES* in src/basis.lisp).
+
+(test array2-and-arrays-at-real
+  (is (string= (lines "21.0 4 Subscript Subscript Subscript 2x3 9.0 true 5.0 1.5")
+               (run-sml "val a = Array2.tabulate Array2.RowMajor (2, 3, fn (i, j) => real (i * 3 + j))
+fun t f = (Real.toString (f ()) handle Subscript => \"Subscript\")
+val _ = Array2.update (a, 1, 2, 11.0)
+val s = Array2.fold Array2.RowMajor (fn (x, y) => x + y) 0.0 a
+val ints = Array2.tabulate Array2.ColMajor (3, 3, fn (i, j) => i + j)
+val (r, c) = Array2.dimensions a
+fun last arr = Array.sub (arr, Array.length arr - 1)
+val v = Array.tabulate (4, fn i => real i)
+val _ = Array.modify (fn x => x + 1.0) v
+val poly = (last v, last (Array.fromList [1, 2, 5]))
+val _ = print (String.concatWith \" \" [Real.toString s,
+  Int.toString (Array2.sub (ints, 2, 2)), t (fn () => Array2.sub (a, 2, 0)),
+  t (fn () => Array2.sub (a, 0, 3)), t (fn () => Array2.sub (a, ~1, 0)),
+  Int.toString r ^ \"x\" ^ Int.toString c,
+  Real.toString (Array.foldl (op +) ~1.0 v), Bool.toString (Array.exists (fn x => x > 3.5) v),
+  Real.toString (real (#2 poly)), Real.toString (#1 poly - 2.5)] ^ \"\\n\")"))))
+
+(test list-functions-keep-order-and-take-long-lists
+  (is (string= (lines "abcdABxyz [2,4] [1,3] [1,2,3,4,5] 1-(2-(3-0)) Subscript 200000 200001 UnequalLengths [11,22]")
+               (run-sml "fun say s x = (print s; x)
+fun show l = \"[\" ^ String.concatWith \",\" (map Int.toString l) ^ \"]\"
+val _ = List.map (fn s => say s ()) [\"a\", \"b\"]
+val _ = List.filter (fn s => say s true) [\"c\", \"d\"]
+val _ = List.mapPartial (fn s => say s NONE : int option) [\"A\", \"B\"]
+val _ = List.partition (fn s => say s false) [\"x\", \"y\", \"z\"]
+val (e, d) = List.partition (fn x => x mod 2 = 0) [1, 2, 3, 4]
+val big = List.tabulate (200000, fn i => i)
+val _ = print (\" \" ^ String.concatWith \" \" [show e, show d, show (List.concat [[1], [], [2, 3], [4, 5]]),
+  List.foldr (fn (x, s) => if s = \"\" then Int.toString x ^ \"-0\"
+                           else Int.toString x ^ \"-(\" ^ s ^ \")\") \"\" [1, 2, 3],
+  (show (List.take ([1, 2], 3)) handle Subscript => \"Subscript\"),
+  Int.toString (List.foldr (fn (_, n) => n + 1) 0 (List.map (fn x => x + 1) big)),
+  Int.toString (length (List.@ (big, [1]))),
+  (show (ListPair.mapEq (op +) ([1], [])) handle ListPair.UnequalLengths => \"UnequalLengths\"),
+  show (ListPair.map (op +) ([1, 2, 3], [10, 20]))] ^ \"\\n\")"))))
+
+(test string-building-functions
+  (is (string= (lines "abcd  a,b,c x  bc Subscript Subscript Subscript [] 80000 aXc Subscript 9 Subscript")
+               (run-sml "fun t f = (f () handle Subscript => \"Subscript\")
+val mx = valOf Int.maxInt
+val v = Vector.fromList [1, 2, 3]
+val _ = print (String.concatWith \" \" [String.concat [\"ab\", \"\", \"cd\"], String.concat [],
+  String.concatWith \",\" [\"a\", \"b\", \"c\"], String.concatWith \",\" [\"x\"], String.concatWith \",\" [],
+  String.substring (\"abcd\", 1, 2), t (fn () => String.substring (\"abc\", 1, mx)),
+  t (fn () => String.substring (\"abc\", ~1, 1)), t (fn () => substring (\"abc\", 2, 2)),
+  \"[\" ^ String.substring (\"abc\", 3, 0) ^ \"]\",
+  Int.toString (size (String.translate (fn c => str c ^ \"!\")
+                        (implode (List.tabulate (40000, fn _ => #\"a\"))))),
+  CharVector.update (\"abc\", 1, #\"X\"), t (fn () => CharVector.update (\"abc\", 3, #\"X\")),
+  Int.toString (Vector.sub (Vector.update (v, 1, 9), 1)),
+  t (fn () => Int.toString (Vector.length (Vector.update (v, 3, 0))))] ^ \"\\n\")"))))

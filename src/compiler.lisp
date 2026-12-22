@@ -2231,8 +2231,12 @@ the two-argument function to call for its application to a pair."
   (when (and (consp head) (member (car head) '(:var :ctor)) (stringp (second head)))
     (let ((primitive (assoc (second head) *sml-binary-primitives* :test #'string=)))
       (when (and primitive
-                 (equal (resolved-sml-symbol (second head) lexical-env)
-                        (cdr (assoc (second head) *sml-env* :test #'string=))))
+                 ;; No program may bind `::' but by replicating the datatype
+                 ;; list (Definition, section 2.9), as the Basis's List does:
+                 ;; it is always cons, as it is in patterns.
+                 (or (string= (second head) "::")
+                     (equal (resolved-sml-symbol (second head) lexical-env)
+                            (cdr (assoc (second head) *sml-env* :test #'string=)))))
         (cdr primitive)))))
 
 (defun compile-equality-application (ast local-exceptions lexical-env)
