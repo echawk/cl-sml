@@ -140,12 +140,21 @@ compiled.  The environment variable CL_SML_POLICY (\"debug\", \"checked\",
              `(lambda (,arg) ,@(portable-tail-call-declarations) ,body))
   #-sbcl (progn name `(lambda (,arg) ,@(portable-tail-call-declarations) ,body)))
 
+#+sbcl
+(progn
+  (declaim (type boolean *sml-float-traps-masked*))
+  (defvar *sml-float-traps-masked* nil
+    "Has WITH-PORTABLE-FLOAT-TRAPS-MASKED masked the float traps in this
+thread, in the dynamic extent of the code running?")
+  (declaim (sb-ext:always-bound *sml-float-traps-masked*)))
+
 ;;; SML reals are IEEE doubles whose operations never trap: overflow gives an
 ;;; infinity, invalid operations a NaN.  SBCL and ECL trap by default; ABCL
 ;;; only signals overflow and underflow from its transcendental functions.
 (defmacro with-portable-float-traps-masked (&body body)
   #+sbcl `(sb-int:with-float-traps-masked (:invalid :divide-by-zero :overflow :inexact)
-            ,@body)
+            (let ((*sml-float-traps-masked* t))
+              ,@body))
   #+ecl (let ((traps (gensym "TRAPS")))
           `(let ((,traps (ext:trap-fpe 'last nil)))
              (unwind-protect
@@ -165,28 +174,23 @@ compiled.  The environment variable CL_SML_POLICY (\"debug\", \"checked\",
 
 ;;; Setting the floating-point modes is slow (on arm64 SBCL, masking and
 ;;; restoring the traps around one multiplication made it about 70 times
-;;; slower), while reading them is cheap.  So compiled SML masks the traps
-;;; once per function, and only when they are not masked already (they are
+;;; slower), and so is reading them on x86-64 SBCL (a foreign call).  So
+;;; compiled SML masks the traps once per function, and only when it has not
+;;; masked them already, which *SML-FLOAT-TRAPS-MASKED* tells (it has
 ;;; whenever SML calls SML): WITH-SML-IEEE-FLOATS around the body of each
 ;;; function that does real arithmetic, and SML-IEEE around each real
 ;;; operation, which needs nothing more inside such a body (it sees the
-;;; symbol macro %SML-FLOATS-MASKED bound to T) and tests the modes first
+;;; symbol macro %SML-FLOATS-MASKED bound to T) and tests that first
 ;;; elsewhere (at top level, in code compiled apart).  A function value
 ;;; made inside such a body has a WITH-SML-IEEE-FLOATS of its own, as it
 ;;; may be called after the body returns.
 
 (define-symbol-macro %sml-floats-masked nil)
 
-#+sbcl
-(defconstant +sml-float-trap-bits+
-  (dpb (sb-vm::float-trap-mask '(:invalid :divide-by-zero :overflow :inexact))
-       sb-vm:float-traps-byte 0)
-  "The bits of SBCL's floating-point modes that enable the traps SML masks.")
-
 (defmacro sml-float-traps-masked-p ()
-  "Are the traps SML masks masked now?  (Always false where that cannot be
-tested cheaply.)"
-  #+sbcl `(zerop (logand (sb-vm:floating-point-modes) +sml-float-trap-bits+))
+  "Has SML masked the float traps already?  (Always false on hosts where
+that is not recorded.)"
+  #+sbcl '*sml-float-traps-masked*
   #-sbcl nil)
 
 (defmacro with-sml-ieee-floats (&body body)

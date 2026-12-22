@@ -39,11 +39,12 @@
       (`Word.~>>` of `Word.fromInt n` for n near 2^62); our word is 62
       bits.  The Basis allows any word size, so not a bug, but every
       common compiler has a word at least as wide as int.
-    - Time-outs (performance, 120 s): count-graphs, fft, id-ray,
-      mandelbrot, mc-ray, simple; aobench takes 27 s alone and can time out
-      when six programs run in parallel.  Not measured again since the
-      Basis's containers are compiled with types (docs/ROADMAP.md,
-      "Measured 2026-12-22"), which is aimed at them.
+    - Time-outs (performance, 120 s): none on 2026-12-22 (x86-64, SBCL
+      2.6.10; the two CML programs not run, no reference compiler there).
+      The slowest: mc-ray 34 s (functions stored in data, called with
+      tuples of reals, so the reals are boxed), simple 20 s, fft 14 s,
+      mandelbrot-rat 12 s, id-ray 5 s (was 25 s), aobench and mandelbrot
+      4 s.
   - [x] A structure declared by `let` (or by `local` inside one) is
     evaluated each time the expression is, with members of its own: they
     are lexical variables (`lexical-structure-form` in `src/ir.lisp`), so
@@ -52,7 +53,8 @@
     evaluation; datatype constructors and the members a functor instance
     binds only at run time are still global (same tags each time).
   - Remaining, in priority order:
-    1. Performance of the time-outs above (real arithmetic, arrays).
+    1. Performance of the slow programs above (boxed reals in closures'
+       arguments and results).
     2. Optional Basis structures (Posix subset, WideChar/WideString) if
        programs need them.
     3. A word as wide as int (63 bits) to match other compilers.

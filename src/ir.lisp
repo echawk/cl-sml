@@ -2972,8 +2972,7 @@ it was a variable bound to it (to be copied)."
     (:ref (let ((form (third node)))
             (and (symbolp form) (symbol-package form)
                  (let ((template (get form 'sml-ir-inline)))
-                   (and template (= (length (third template)) 1)
-                        (values template t))))))))
+                   (and template (values template t))))))))
 
 (defun ir-beta (fn args)
   "The application of function term FN to the terms ARGS, as lets."
@@ -3070,7 +3069,15 @@ values (tuples, constructors, functions) or to a term to substitute."
                             (not (ir-mentions-p (second (first bindings))
                                                 (first (first bindings))))
                             (not (ir-has-loop-p (second (first bindings)))))
-                   (setf (gethash (first (first bindings)) env) (second (first bindings))))
+                   (setf (gethash (first (first bindings)) env) (second (first bindings)))
+                   ;; let fun g y = e in g end  =>  fn y => e, so that a
+                   ;; function `fun f x = let fun g y = e in g end' is
+                   ;; inlined, and applied to both arguments, like `f x y'.
+                   (when (and (eq (ir-kind body) :var)
+                              (eq (third body) (first (first bindings)))
+                              (not (ir-opaque-p (third body))))
+                     (let ((fn (ir-tuple-function (second (first bindings)))))
+                       (when fn (return-from ir-simplify-node fn)))))
                  (ir :letrec (ir-type node) bindings (simp body)))
                (simp body)))))
       (:seq
@@ -3528,6 +3535,31 @@ NIL."
     (:prim (and (eq (first (third function)) :basis-value)
                 (second (third function))))))
 
+(defun ir-tuple-function (fn)
+  "The function term FN as a value, which is applied to one argument: when FN
+takes the fields of a tuple as several parameters (as a local function whose
+calls are known may), a function of the tuple; NIL when its type does not
+tell the fields."
+  (if (= (length (third fn)) 1)
+      fn
+      (let* ((domain (and (eq (first (ir-type fn)) :arrow) (second (ir-type fn))))
+             (tuple (gensym "TUPLE"))
+             (fields (ir-tuple-of-fields (ir :var domain tuple))))
+        (and (eq (ir-kind fields) :tuple)
+             (= (length (third fields)) (length (third fn)))
+             (ir :fn (ir-type fn) (list tuple) (ir-beta fn (third fields)) (fifth fn))))))
+
+(defun ir-tuple-of-fields (node)
+  "The term NODE, or when it is a variable of a tuple type, the tuple of its
+fields."
+  (let ((type (ir-type node)))
+    (if (and (eq (ir-kind node) :var) (consp type) (eq (first type) :record)
+             (second type) (not (third type)))
+        (ir :tuple type (loop for (nil . field-type) in (second type)
+                              for i from 1
+                              collect (ir :select field-type i node)))
+        node)))
+
 (defun ir-simplify-application (node env)
   (let ((function (ir-simplify-node (third node) env))
         (arg (ir-simplify-node (fourth node) env)))
@@ -3568,9 +3600,10 @@ NIL."
              (ir :prim (ir-type node) (list :basis name) args))))
       (t
        (multiple-value-bind (known copy) (ir-known-function function env)
-         (let ((tuple (and known (> (length (third known)) 1) (ir-known-value arg env))))
+         (let ((tuple (and known (> (length (third known)) 1)
+                           (ir-tuple-of-fields (ir-known-value arg env)))))
            ;; A function of several parameters (a tuple's fields) applied to
-           ;; a tuple it knows.
+           ;; a tuple it knows, or to a variable.
            (when (and tuple (eq (ir-kind tuple) :tuple)
                       (= (length (third tuple)) (length (third known)))
                       (or (not copy) (<= (ir-size known) *sml-ir-inline-size*)))

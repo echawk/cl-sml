@@ -1272,3 +1272,35 @@ val _ = check \"myoption\" (fn (a : int option, b) => a = b) [NONE, SOME (1, 2),
 fun id x = x
 val _ = print (String.concatWith \" \" (\"constants\" :: map Bool.toString
   [id Hole = Hole, id (Neg Hole) = Hole, id [1] <> [], [] = tl [1], NONE = id (SOME (1, 1))]) ^ \"\\n\")"))))
+
+(test functions-that-return-a-local-function
+  ;; `fun f x = let fun g y = e in g end' is inlined like `fun f x y = e';
+  ;; as a value, or applied to one argument, it is still what it was.
+  (is (string= (lines "x32.0 32.0 32.0 32.0 6.0" "5.0,7.0,9.0 5.0,7.0,9.0 12.0,15.0,18.0"
+                      "2.0,4.0,6.0 11 11 12 [1][1][2]ab ba 120 7")
+               (run-sml "type vec = real * real * real
+fun dot ((x1, y1, z1) : vec) = let fun d (x2, y2, z2) = x1 * x2 + y1 * y2 + z1 * z2 in d end
+fun add ((x1, y1, z1) : vec) = let fun a (x2, y2, z2) = (x1 + x2, y1 + y2, z1 + z2) in a end
+fun scale ((x, y, z) : vec) = let fun s a = (a * x, a * y, a * z) in s end
+val a = (1.0, 2.0, 3.0) val b = (4.0, 5.0, 6.0)
+fun known (m : vec, d : vec) = dot m d
+val da = dot a
+fun apply f x = f x
+val r = Real.toString
+fun show (x, y, z) = String.concatWith \",\" [r x, r y, r z]
+val _ = print (\"x\" ^ String.concatWith \" \"
+  [r (known (a, b)), r (da b), r (apply (dot a) b), r (apply (apply dot a) b),
+   r (hd (map da [(1.0, 1.0, 1.0)]))] ^ \"\\n\")
+fun sum (f, vs) = let fun g (u, v) = add u v in foldl g f vs end
+val _ = print (String.concatWith \" \" [show (add a b), show (apply (add a) b), show (sum (a, [b, (7.0, 8.0, 9.0)]))] ^ \"\\n\")
+val log = ref \"\"
+fun note s = log := !log ^ s
+fun once n = let fun k m = (note (\"[\" ^ Int.toString m ^ \"]\"); n + m) in k end
+fun pair (s, t) = let fun p () = s ^ t in p end
+fun swap (s, t) = let fun p (x, y) = t ^ s ^ x ^ y in p end
+fun fact n = let fun go (0, acc) = acc | go (i, acc) = go (i - 1, acc * i) in go end (n, 1)
+fun first (n, _) = let fun f (a, b) = n + a + b in f end
+val k = once 10
+val _ = print (String.concatWith \" \" [show (scale a 2.0), Int.toString (k 1), Int.toString (once 10 1),
+  Int.toString (first (5, \"\") (3, 4)), !log ^ \"[2]\" ^ pair (\"a\", \"b\") (), swap (\"a\", \"b\") (\"\", \"\"),
+  Int.toString (fact 5), Int.toString (foldl (fn (x, y) => first (x, ()) (y, 0)) 0 [3, 4])] ^ \"\\n\")"))))
