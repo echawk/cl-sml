@@ -108,9 +108,10 @@
   - Checked against the Basis Library's text at the edges, 2026-12-22
     (tests `basis-edge-cases`, `math-edge-cases`,
     `closed-and-failing-streams`, `file-system-errors-and-names`).
-    Known gaps in required structures: `TextIO.StreamIO` and
-    `BinIO.StreamIO` have no operations (so no `getInstream`,
-    `scanStream`, ...); `Real.toDecimal`/`fromDecimal`, `IEEEReal`'s
+    `TextIO.StreamIO` and `BinIO.StreamIO` are in `src/streams.lisp`.
+    Known gaps in required structures: `TextPrimIO` and `BinPrimIO`, and
+    what `StreamIO` needs them for (readers, writers and file positions
+    of their own); `Real.toDecimal`/`fromDecimal`, `IEEEReal`'s
     decimal approximations and rounding modes; `OS.FileSys.setTime`
     raises `SysErr` and `access` ignores the modes.
 - [x] Emit inspectable Common Lisp from expressions, declarations, and files.

@@ -22,9 +22,15 @@ sources call int (*CE-BUILTIN-TYPES*).")
 
 (defparameter *coalton-basis-patches*
   '(("TextIO" ("type instream   = int" . "type instream   = cl_object")
-              ("type outstream  = int" . "type outstream  = cl_object"))
+              ("type outstream  = int" . "type outstream  = cl_object")
+              ("type instream  = int" . "type instream  = cl_object")
+              ("type outstream = int" . "type outstream = cl_object")
+              ("type out_pos   = int" . "type out_pos   = cl_object"))
     ("BinIO" ("type instream   = int" . "type instream   = cl_object")
-             ("type outstream  = int" . "type outstream  = cl_object"))
+             ("type outstream  = int" . "type outstream  = cl_object")
+             ("type instream  = int" . "type instream  = cl_object")
+             ("type outstream = int" . "type outstream = cl_object")
+             ("type out_pos   = int" . "type out_pos   = cl_object"))
     ;; cl-sml/cml's run-time objects (threads, channels, events, ...).
     ("CML" ("type obj = int" . "type obj = cl_object"))
     ("SyncVar" ("type obj = int" . "type obj = cl_object"))

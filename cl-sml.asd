@@ -29,6 +29,7 @@
   :components ((:file "package")
                (:file "portability")
                (:file "runtime")
+               (:file "streams")
                (:file "static-facts")
                (:file "lexer")
                (:file "parser")

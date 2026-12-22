@@ -1321,3 +1321,91 @@ fun clip (r as (lo, hi), n, NONE) = clip (r, n, SOME (hi - lo))
   | clip (r as (lo, hi), n, SOME m) = if m > 5 then clip ((lo + 1, hi), n + 1, SOME (m - 1)) else lo + hi + n
 fun get (p : int * int, 0, acc) = acc + #1 p | get (p, n, acc) = get (p, n - 1, acc + #2 p)
 val _ = print (i2s (clip ((1, 7), 0, NONE)) ^ \" \" ^ i2s (get ((3, 5), 4, 0)) ^ \"\\n\")"))))
+
+(test functional-streams
+  ;; StreamIO, and the operations that connect it with TextIO and BinIO.
+  (is (string= (lines "functional [on] [e\\ntwo] [e\\ntwo] []   o"
+                      "imperative [one] false"
+                      "line [one\\n][two 42 x\\n]"
+                      "all [ 42 x\\nlast] true NONE [] NONE"
+                      "set [ 42 x\\n] [last\\n] true"
+                      "scan [e\\ntwo ] 42 [ x\\nlast]"
+                      "scanfail true [one] 5"
+                      "closed [] [one\\ntwo 42 x\\nlast]"
+                      "mk [e] [\\n] [e]"
+                      "string [a\\nb] [a\\nb] 3"
+                      "partly [ne] [ne] Size"
+                      "fclosed [ne\\ntwo 42 x\\nlast]"
+                      "mode LINE NO"
+                      "out TextIO.output"
+                      "file [abcdey99!printed]"
+                      "pos StreamIO.getPosOut"
+                      "bytes 9000 27 1001 10001 0 true"
+                      "lines 3000 4498500 13890")
+               (run-sml "structure T = TextIO structure S = TextIO.StreamIO structure F = OS.FileSys
+fun line l = print (String.concatWith \" \" l ^ \"\\n\");
+val i2s = Int.toString val b2s = Bool.toString;
+val f = F.tmpName ();
+fun write s = let val out = T.openOut f in T.output (out, s); T.closeOut out end;
+fun q s = \"[\" ^ String.toString s ^ \"]\";
+fun o1 NONE = \"NONE\" | o1 (SOME (c, _)) = str c;
+val _ = write \"one\\ntwo 42 x\\nlast\";
+val i = T.openIn f;
+val s0 = T.getInstream i;
+val (a, s1) = S.inputN (s0, 2);
+val (b, s2) = S.inputN (s1, 5);
+val (b', _) = S.inputN (s1, 5);
+val _ = line [\"functional\", q a, q b, q b', q (#1 (S.inputN (s0, 0))), o1 (S.input1 s2), o1 (S.input1 s0)];
+val _ = line [\"imperative\", q (T.inputN (i, 3)), b2s (T.endOfStream i)];
+val _ = line [\"line\", case S.inputLine s0 of SOME (l, s) => q l ^ q (valOf (Option.map #1 (S.inputLine s))) | NONE => \"NONE\"];
+val (all, e) = S.inputAll s2;
+val _ = line [\"all\", q all, b2s (S.endOfStream e), o1 (S.input1 e), q (#1 (S.input e)), case S.inputLine e of NONE => \"NONE\" | _ => \"SOME\"];
+val _ = T.setInstream (i, s2);
+val _ = line [\"set\", q (valOf (T.inputLine i)), q (valOf (T.inputLine i)), b2s (T.inputLine i = NONE)];
+val _ = T.setInstream (i, s1);
+val _ = line [\"scan\", (case T.inputN (i, 6) of s => q s), i2s (valOf (T.scanStream (Int.scan StringCvt.DEC) i)), q (T.input i)];
+val _ = T.setInstream (i, s0);
+val _ = line [\"scanfail\", b2s (T.scanStream (Int.scan StringCvt.DEC) i = NONE), q (T.inputN (i, 3)), case T.canInput (i, 5) of SOME n => i2s n | NONE => \"NONE\"];
+val _ = T.closeIn i;
+val _ = line [\"closed\", q (T.inputAll i), q (#1 (S.inputAll s0))];
+val m = T.mkInstream s1; val m2 = T.mkInstream s1;
+val _ = line [\"mk\", q (T.inputN (m, 1)), q (T.inputN (m, 1)), q (T.inputN (m2, 1))];
+val st = T.openString \"a\\nb\"; val ss = T.getInstream st;
+val _ = line [\"string\", q (T.inputAll st), q (#1 (S.inputAll ss)), case S.canInput (ss, 10) of SOME n => i2s n | _ => \"NONE\"];
+(* a stream read partly before getInstream *)
+val i = T.openIn f; val _ = T.input1 i; val g = T.getInstream i;
+val _ = line [\"partly\", q (#1 (S.inputN (g, 2))), q (T.inputN (i, 2)), (S.inputN (g, ~1); \"?\") handle Size => \"Size\"];
+val _ = S.closeIn g; val _ = line [\"fclosed\", q (#1 (S.inputAll g))];
+(* output *)
+val out = T.openOut f; val fo = T.getOutstream out;
+val _ = (T.output (out, \"ab\"); S.output (fo, \"cd\"); S.output1 (fo, #\"e\"); S.outputSubstr (fo, Substring.substring (\"xyz\", 1, 1)));
+val p = T.getPosOut out; val _ = T.output (out, \"12345\"); val _ = T.setPosOut (out, p); val _ = T.output (out, \"99\");
+val _ = S.setBufferMode (fo, IO.LINE_BUF);
+fun mode IO.NO_BUF = \"NO\" | mode IO.LINE_BUF = \"LINE\" | mode IO.BLOCK_BUF = \"BLOCK\";
+val _ = line [\"mode\", mode (S.getBufferMode fo), mode (S.getBufferMode (T.getOutstream T.stdErr))];
+val old = T.getOutstream T.stdOut;
+val _ = T.setOutstream (T.stdOut, fo); val _ = print \"!printed\"; val _ = T.setOutstream (T.stdOut, old);
+val _ = S.closeOut fo;
+val _ = line [\"out\", (T.output (out, \"x\"); \"?\") handle IO.Io {function, cause = IO.ClosedStream, ...} => function];
+val i = T.openIn f val _ = line [\"file\", q (T.inputAll i)] val _ = T.closeIn i;
+val _ = line [\"pos\", (T.getPosOut (T.mkOutstream old); \"?\") handle IO.Io {cause = IO.RandomAccessNotSupported, function, ...} => function];
+(* bytes *)
+structure B = BinIO structure BS = BinIO.StreamIO;
+val out = B.openOut f; val _ = B.output (out, Word8Vector.tabulate (10000, Word8.fromInt)); val _ = BS.output1 (B.getOutstream out, 0w7); val _ = B.closeOut out;
+val i = B.openIn f; val _ = B.lookahead i; val s = B.getInstream i;
+val (v, r) = BS.inputN (s, 9000);
+val _ = line [\"bytes\", i2s (Word8Vector.length v), Word8.toString (Word8Vector.sub (v, 8999)), i2s (Word8Vector.length (#1 (BS.inputAll r))), i2s (Word8Vector.length (B.inputAll i)), Word8.toString (#1 (valOf (BS.input1 s))), b2s (B.endOfStream i)];
+val _ = B.closeIn i;
+(* more than one buffer of text *)
+val _ = write (String.concat (List.tabulate (3000, fn i => i2s i ^ \"\\n\")));
+val i = T.openIn f; val s = T.getInstream i;
+fun lines (s, n, t) = case S.inputLine s of NONE => (n, t) | SOME (l, s) => lines (s, n + 1, t + valOf (Int.fromString l));
+val (n, t) = lines (s, 0, 0); val _ = line [\"lines\", i2s n, i2s t, i2s (size (T.inputAll i))];
+val _ = F.remove f;"))))
+
+(test standard-streams-are-looked-up-at-each-use
+  ;; After a program has taken stdOut's StreamIO stream, `print' still goes
+  ;; to the Lisp stream that is standard output at the time.
+  (run-sml "val saved = TextIO.getOutstream TextIO.stdOut")
+  (is (string= (lines "a b") (run-sml "val _ = print \"a \"
+val _ = TextIO.StreamIO.output (TextIO.getOutstream TextIO.stdOut, \"b\\n\")"))))

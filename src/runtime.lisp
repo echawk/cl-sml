@@ -1897,11 +1897,17 @@ POSITION is the source offset of the match, when known."
   (setf (aref (ensure-sml-ref cell) 1) value)
   (sml-unit))
 
+(defvar *sml-stream-cells* nil
+  "NIL until a program needs one, then a table: a TextIO stream, or an output
+stream of BinIO -> its SML-IN-CELL or SML-OUT-CELL.")
+
 (defun sml-print (value)
-  (let ((stream *standard-output*))
-    (with-sml-stream-lock (stream)
-      (princ value stream)))
-  (sml-unit))
+  (if (and *sml-stream-cells* (gethash :text-io-stdout *sml-stream-cells*))
+      (sml-text-io-output (sml-tuple :text-io-stdout (princ-to-string value)))
+      (let ((stream *standard-output*))
+        (with-sml-stream-lock (stream)
+          (princ value stream))
+        (sml-unit))))
 
 (defun sml-exn-name-primitive (value)
   (sml-exception-name value))
@@ -1945,6 +1951,18 @@ POSITION is the source offset of the match, when known."
 (defun sml-word-shift-right (tuple &optional (bits +sml-word-size+))
   (sml-word-shift bits (sml-tuple-first tuple) (- (sml-tuple-second tuple))))
 
+;;; The current StreamIO streams of TextIO and BinIO streams that have one
+;;; (src/streams.lisp).
+
+(defstruct sml-in-cell in)
+
+(defstruct sml-out-cell out)
+
+(defun sml-stream-cell (stream)
+  "The cell of the imperative STREAM, or NIL when it is just its host stream."
+  (cond ((or (sml-in-cell-p stream) (sml-out-cell-p stream)) stream)
+        (*sml-stream-cells* (values (gethash stream *sml-stream-cells*)))))
+
 (defun sml-text-io-stream (stream)
   (case stream
     (:text-io-stdin *standard-input*)
@@ -1967,17 +1985,16 @@ follows the locale, ABCL the JVM), so it is always given explicitly.")
         (funcall (symbol-value sys-err) (sml-tuple message (sml-none-value)))
         (funcall (sml-initial-exception "Fail") message))))
 
-(defun sml-raise-io (function name message &optional closed)
+(defun sml-raise-io (function name message &optional cause)
   "Raise IO.Io {name = NAME, function = FUNCTION, cause = ...}.  The cause is
-IO.ClosedStream when CLOSED, else OS.SysErr with MESSAGE."
+the Basis's exception CAUSE, a name, or else OS.SysErr with MESSAGE."
   (sml-raise (funcall (sml-initial-exception "Io")
                       (make-sml-record
                        (list (cons "cause"
-                                   (let ((closed-stream
-                                           (and closed
-                                                (sml-basis-symbol "IO.ClosedStream" nil))))
-                                     (if closed-stream
-                                         (symbol-value closed-stream)
+                                   (let ((exception
+                                           (and cause (sml-basis-symbol cause nil))))
+                                     (if exception
+                                         (symbol-value exception)
                                          (sml-io-cause message))))
                              (cons "function" function)
                              (cons "name" name))))))
@@ -2006,7 +2023,7 @@ host's stream errors raised as IO.Io."
 
 (defun sml-check-out-stream-open (stream function)
   (unless (open-stream-p stream)
-    (sml-raise-io function (sml-stream-name stream) "closed stream" t)))
+    (sml-raise-io function (sml-stream-name stream) "closed stream" "IO.ClosedStream")))
 
 (defmacro with-sml-input ((stream function eof) &body body)
   "BODY, which reads STREAM for the Basis function FUNCTION.  A closed
@@ -2066,29 +2083,49 @@ when the file cannot be opened."
                  :if-exists :append :if-does-not-exist :create))
 
 (defun sml-text-io-close-in (stream)
-  (sml-close-stream (sml-text-io-stream stream) "TextIO.closeIn"))
+  (let ((cell (sml-stream-cell stream)))
+    (cond (cell
+           (sml-cell-close-in cell "TextIO.closeIn"))
+          (t
+           (sml-close-stream (sml-text-io-stream stream) "TextIO.closeIn")))))
 
 (defun sml-text-io-close-out (stream)
-  (sml-close-stream (sml-text-io-stream stream) "TextIO.closeOut"))
+  (let ((cell (sml-stream-cell stream)))
+    (cond (cell
+           (sml-close-stream (sml-out-host (sml-out-cell-out cell)) "TextIO.closeOut"))
+          (t
+           (sml-close-stream (sml-text-io-stream stream) "TextIO.closeOut")))))
 
 (defun sml-text-io-read-n (stream count &optional (function "TextIO.inputN"))
-  (when (minusp count)
-    (sml-raise-named-exception "Size"))
-  (let ((input (sml-text-io-stream stream)))
-    (with-sml-input (input function "")
-      (with-output-to-string (output)
-        (loop repeat count
-              for char = (read-char input nil nil)
-              while char
-              do (write-char char output))))))
+  (let ((cell (sml-stream-cell stream)))
+    (cond (cell
+           (sml-cell-read cell #'sml-in-elements count function))
+          (t
+           (when (minusp count)
+             (sml-raise-named-exception "Size"))
+           (let ((input (sml-text-io-stream stream)))
+             (with-sml-input (input function "")
+               (with-output-to-string (output)
+                 (loop repeat count
+                       for char = (read-char input nil nil)
+                       while char
+                       do (write-char char output)))))))))
 
 (defun sml-text-io-input (stream)
-  (sml-text-io-read-n stream 4096 "TextIO.input"))
+  (let ((cell (sml-stream-cell stream)))
+    (if cell
+        (sml-cell-read cell #'sml-in-available "TextIO.input")
+        (let ((input (sml-text-io-stream stream)))
+          (with-sml-input (input "TextIO.input" "")
+            (sml-text-chunk input))))))
 
 (defun sml-text-io-input1 (stream)
-  (let ((char (let ((input (sml-text-io-stream stream)))
-                (with-sml-input (input "TextIO.input1" nil)
-                  (read-char input nil nil)))))
+  (let ((char (let ((cell (sml-stream-cell stream)))
+                (if cell
+                    (sml-cell-read cell #'sml-in-element "TextIO.input1")
+                    (let ((input (sml-text-io-stream stream)))
+                      (with-sml-input (input "TextIO.input1" nil)
+                        (read-char input nil nil)))))))
     (if char
         (sml-some-value char)
         (sml-none-value))))
@@ -2097,53 +2134,81 @@ when the file cannot be opened."
   (sml-text-io-read-n (sml-tuple-first tuple) (sml-tuple-second tuple)))
 
 (defun sml-text-io-input-all (stream)
-  (let ((input (sml-text-io-stream stream)))
-    (with-sml-input (input "TextIO.inputAll" "")
-      (with-output-to-string (output)
-        (loop for char = (read-char input nil nil)
-              while char
-              do (write-char char output))))))
+  (let ((cell (sml-stream-cell stream)))
+    (cond (cell
+           (sml-cell-read cell #'sml-in-elements nil "TextIO.inputAll"))
+          (t
+           (let ((input (sml-text-io-stream stream)))
+             (with-sml-input (input "TextIO.inputAll" "")
+               (with-output-to-string (output)
+                 (loop for char = (read-char input nil nil)
+                       while char
+                       do (write-char char output)))))))))
 
 (defun sml-text-io-input-line (stream)
   "TextIO.inputLine: the next line with its newline, which is supplied when
 the stream ends without one; NONE at the end of the stream."
-  (let ((input (sml-text-io-stream stream)))
-    (with-sml-input (input "TextIO.inputLine" (sml-none-value))
-      (if (null (peek-char nil input nil nil))
-          (sml-none-value)
-          (sml-some-value
-           (with-output-to-string (output)
-             (loop for char = (read-char input nil nil)
-                   do (write-char (or char #\Newline) output)
-                   until (or (null char) (char= char #\Newline)))))))))
+  (let ((cell (sml-stream-cell stream)))
+    (cond (cell
+           (let ((line (sml-cell-read cell #'sml-in-line "TextIO.inputLine")))
+             (if line (sml-some-value line) (sml-none-value))))
+          (t
+           (let ((input (sml-text-io-stream stream)))
+             (with-sml-input (input "TextIO.inputLine" (sml-none-value))
+               (if (null (peek-char nil input nil nil))
+                   (sml-none-value)
+                   (sml-some-value
+                    (with-output-to-string (output)
+                      (loop for char = (read-char input nil nil)
+                            do (write-char (or char #\Newline) output)
+                            until (or (null char) (char= char #\Newline))))))))))))
 
 (defun sml-text-io-lookahead (stream)
-  (let ((char (let ((input (sml-text-io-stream stream)))
-                (with-sml-input (input "TextIO.lookahead" nil)
-                  (peek-char nil input nil nil)))))
+  (let ((char (let ((cell (sml-stream-cell stream)))
+                (if cell
+                    (values (sml-in-element (sml-in-cell-in cell) "TextIO.lookahead"))
+                    (let ((input (sml-text-io-stream stream)))
+                      (with-sml-input (input "TextIO.lookahead" nil)
+                        (peek-char nil input nil nil)))))))
     (if char
         (sml-some-value char)
         (sml-none-value))))
 
 (defun sml-text-io-end-of-stream (stream)
-  (let ((input (sml-text-io-stream stream)))
-    (with-sml-input (input "TextIO.endOfStream" t)
-      (null (peek-char nil input nil nil)))))
+  (let ((cell (sml-stream-cell stream)))
+    (cond (cell
+           (sml-in-at-end-p (sml-in-cell-in cell) "TextIO.endOfStream"))
+          (t
+           (let ((input (sml-text-io-stream stream)))
+             (with-sml-input (input "TextIO.endOfStream" t)
+               (null (peek-char nil input nil nil))))))))
 
 (defun sml-text-io-output (tuple)
-  (let ((output (sml-text-io-stream (sml-tuple-first tuple))))
-    (with-sml-output (output "TextIO.output")
-      (write-string (sml-tuple-second tuple) output)))
-  (sml-unit))
+  (let ((cell (sml-stream-cell (sml-tuple-first tuple))))
+    (cond (cell
+           (sml-out-write (sml-out-cell-out cell) (sml-tuple-second tuple) "TextIO.output"))
+          (t
+           (let ((output (sml-text-io-stream (sml-tuple-first tuple))))
+             (with-sml-output (output "TextIO.output")
+               (write-string (sml-tuple-second tuple) output)))
+           (sml-unit)))))
 
 (defun sml-text-io-output1 (tuple)
-  (let ((output (sml-text-io-stream (sml-tuple-first tuple))))
-    (with-sml-output (output "TextIO.output1")
-      (write-char (sml-tuple-second tuple) output)))
-  (sml-unit))
+  (let ((cell (sml-stream-cell (sml-tuple-first tuple))))
+    (cond (cell
+           (sml-out-write (sml-out-cell-out cell) (sml-tuple-second tuple) "TextIO.output1"))
+          (t
+           (let ((output (sml-text-io-stream (sml-tuple-first tuple))))
+             (with-sml-output (output "TextIO.output1")
+               (write-char (sml-tuple-second tuple) output)))
+           (sml-unit)))))
 
 (defun sml-text-io-flush-out (stream)
-  (sml-flush-stream (sml-text-io-stream stream) "TextIO.flushOut"))
+  (let ((cell (sml-stream-cell stream)))
+    (cond (cell
+           (sml-out-flush (sml-out-cell-out cell) "TextIO.flushOut"))
+          (t
+           (sml-flush-stream (sml-text-io-stream stream) "TextIO.flushOut")))))
 
 ;;; BinIO.  An input stream is an SML-BIN-INSTREAM: CL has no PEEK-BYTE, so
 ;;; lookahead keeps the byte it read.  Output streams are octet streams.
@@ -2189,39 +2254,98 @@ the stream ends without one; NONE at the end of the stream."
               (sml-bin-io-next-byte in function)))))
 
 (defun sml-bin-io-close-in (in)
-  (with-sml-stream-lock (in)
-    (setf (sml-bin-instream-pending in) nil)
-    (sml-close-stream (sml-bin-instream-stream in) "BinIO.closeIn")))
+  (let ((cell (sml-stream-cell in)))
+    (cond (cell
+           (sml-cell-close-in cell "BinIO.closeIn"))
+          (t
+           (with-sml-stream-lock (in)
+             (setf (sml-bin-instream-pending in) nil)
+             (sml-close-stream (sml-bin-instream-stream in) "BinIO.closeIn"))))))
 
 (defun sml-bin-io-read-n (in count &optional (function "BinIO.inputN"))
   "A Word8Vector.vector of the next COUNT bytes of IN, or of fewer at its
 end."
-  (when (minusp count)
-    (sml-raise-named-exception "Size"))
-  (coerce (loop repeat count
-                for byte = (sml-bin-io-read-byte in function)
-                while byte
-                collect byte)
-          'simple-vector))
+  (let ((cell (sml-stream-cell in)))
+    (cond (cell
+           (sml-cell-read cell #'sml-in-elements count function))
+          (t
+           (when (minusp count)
+             (sml-raise-named-exception "Size"))
+           (coerce (loop repeat count
+                         for byte = (sml-bin-io-read-byte in function)
+                         while byte
+                         collect byte)
+                   'simple-vector)))))
 
 (defun sml-bin-io-input-all (in)
-  (coerce (loop for byte = (sml-bin-io-read-byte in "BinIO.inputAll")
-                while byte
-                collect byte)
-          'simple-vector))
+  (let ((cell (sml-stream-cell in)))
+    (cond (cell
+           (sml-cell-read cell #'sml-in-elements nil "BinIO.inputAll"))
+          (t
+           (coerce (loop for byte = (sml-bin-io-read-byte in "BinIO.inputAll")
+                         while byte
+                         collect byte)
+                   'simple-vector)))))
 
 (defun sml-bin-io-output (tuple)
-  (let ((out (sml-tuple-first tuple)))
-    (with-sml-output (out "BinIO.output")
-      (loop for byte across (sml-tuple-second tuple)
-            do (write-byte (ldb (byte 8 0) byte) out)))
-    (sml-unit)))
+  (let ((cell (sml-stream-cell (sml-tuple-first tuple))))
+    (cond (cell
+           (sml-out-write (sml-out-cell-out cell) (sml-tuple-second tuple) "BinIO.output"))
+          (t
+           (let ((out (sml-tuple-first tuple)))
+             (with-sml-output (out "BinIO.output")
+               (loop for byte across (sml-tuple-second tuple)
+                     do (write-byte (ldb (byte 8 0) byte) out)))
+             (sml-unit))))))
 
 (defun sml-bin-io-output1 (tuple)
-  (let ((out (sml-tuple-first tuple)))
-    (with-sml-output (out "BinIO.output1")
-      (write-byte (ldb (byte 8 0) (sml-tuple-second tuple)) out))
-    (sml-unit)))
+  (let ((cell (sml-stream-cell (sml-tuple-first tuple))))
+    (cond (cell
+           (sml-out-write (sml-out-cell-out cell) (sml-tuple-second tuple) "BinIO.output1"))
+          (t
+           (let ((out (sml-tuple-first tuple)))
+             (with-sml-output (out "BinIO.output1")
+               (write-byte (ldb (byte 8 0) (sml-tuple-second tuple)) out))
+             (sml-unit))))))
+
+(defun sml-bin-io-input (in)
+  (let ((cell (sml-stream-cell in)))
+    (if cell
+        (sml-cell-read cell #'sml-in-available "BinIO.input")
+        (with-sml-stream-lock (in)
+          (with-sml-stream-errors ((sml-bin-instream-stream in) "BinIO.input")
+            (sml-bin-chunk in))))))
+
+(defun sml-bin-io-input1 (in)
+  (let* ((cell (sml-stream-cell in))
+         (byte (if cell
+                   (sml-cell-read cell #'sml-in-element "BinIO.input1")
+                   (sml-bin-io-read-byte in "BinIO.input1"))))
+    (if byte (sml-some-value byte) (sml-none-value))))
+
+(defun sml-bin-io-lookahead (in)
+  (let* ((cell (sml-stream-cell in))
+         (byte (if cell
+                   (values (sml-in-element (sml-in-cell-in cell) "BinIO.lookahead"))
+                   (sml-bin-io-peek-byte in "BinIO.lookahead"))))
+    (if byte (sml-some-value byte) (sml-none-value))))
+
+(defun sml-bin-io-end-of-stream (in)
+  (let ((cell (sml-stream-cell in)))
+    (if cell
+        (sml-in-at-end-p (sml-in-cell-in cell) "BinIO.endOfStream")
+        (null (sml-bin-io-peek-byte in "BinIO.endOfStream")))))
+
+(defun sml-bin-io-close-out (out)
+  (let ((cell (sml-stream-cell out)))
+    (sml-close-stream (if cell (sml-out-host (sml-out-cell-out cell)) out)
+                      "BinIO.closeOut")))
+
+(defun sml-bin-io-flush-out (out)
+  (let ((cell (sml-stream-cell out)))
+    (if cell
+        (sml-out-flush (sml-out-cell-out cell) "BinIO.flushOut")
+        (sml-flush-stream out "BinIO.flushOut"))))
 
 ;;; Time and Timer: times are integer nanoseconds.
 
@@ -2809,6 +2933,8 @@ the Basis's own (REGISTER-SML-BASIS-EXTENSION in src/basis.lisp).")
   "The primitives of the systems that extend the Basis (cl-sml/cml), by
 name, for `use{b = NAME}'.")
 
+(defvar *sml-stream-io-primitives*) ; src/streams.lisp
+
 (defun sml-basis-primitive (name)
   (or (and (plusp (hash-table-count *sml-extension-primitives*))
            (gethash name *sml-extension-primitives*))
@@ -2820,6 +2946,7 @@ name, for `use{b = NAME}'.")
                                 :test #'string=)))
               (integer (cdr (assoc name (sml-integer-primitives structure (cdr integer))
                                    :test #'string=)))))
+      (cdr (assoc name *sml-stream-io-primitives* :test #'string=))
       (cdr (assoc name
                   `(("General.exnName" . ,#'sml-exn-name-primitive)
                     ("String.maxSize" . ,(sml-constant-primitive (1- array-dimension-limit)))
@@ -2895,28 +3022,18 @@ name, for `use{b = NAME}'.")
                     ("BinIO.openOut" . ,#'sml-bin-io-open-out)
                     ("BinIO.openAppend" . ,#'sml-bin-io-open-append)
                     ("BinIO.closeIn" . ,#'sml-bin-io-close-in)
-                    ("BinIO.closeOut" . ,(lambda (out)
-                                           (sml-close-stream out "BinIO.closeOut")))
-                    ("BinIO.input" . ,(lambda (in)
-                                        (sml-bin-io-read-n in 4096 "BinIO.input")))
-                    ("BinIO.input1" . ,(lambda (in)
-                                         (let ((byte (sml-bin-io-read-byte in "BinIO.input1")))
-                                           (if byte (sml-some-value byte) (sml-none-value)))))
+                    ("BinIO.closeOut" . ,#'sml-bin-io-close-out)
+                    ("BinIO.input" . ,#'sml-bin-io-input)
+                    ("BinIO.input1" . ,#'sml-bin-io-input1)
                     ("BinIO.inputN" . ,(lambda (tuple)
                                          (sml-bin-io-read-n (sml-tuple-first tuple)
                                                             (sml-tuple-second tuple))))
                     ("BinIO.inputAll" . ,#'sml-bin-io-input-all)
-                    ("BinIO.lookahead" . ,(lambda (in)
-                                            (let ((byte (sml-bin-io-peek-byte
-                                                         in "BinIO.lookahead")))
-                                              (if byte (sml-some-value byte) (sml-none-value)))))
-                    ("BinIO.endOfStream" . ,(lambda (in)
-                                              (null (sml-bin-io-peek-byte
-                                                     in "BinIO.endOfStream"))))
+                    ("BinIO.lookahead" . ,#'sml-bin-io-lookahead)
+                    ("BinIO.endOfStream" . ,#'sml-bin-io-end-of-stream)
                     ("BinIO.output" . ,#'sml-bin-io-output)
                     ("BinIO.output1" . ,#'sml-bin-io-output1)
-                    ("BinIO.flushOut" . ,(lambda (out)
-                                           (sml-flush-stream out "BinIO.flushOut")))
+                    ("BinIO.flushOut" . ,#'sml-bin-io-flush-out)
                     ("TextIO.endOfStream" . ,#'sml-text-io-end-of-stream)
 	                    ("TextIO.output" . ,#'sml-text-io-output)
                     ("TextIO.output1" . ,#'sml-text-io-output1)
