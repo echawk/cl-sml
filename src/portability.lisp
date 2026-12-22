@@ -77,8 +77,11 @@ closure or the host does not tell."
 (defun portable-jump-table-declaration (enable)
   "Optimize qualities that let the compiler (SBCL) compile a CASE to a
 jump table when ENABLE, and that forbid it otherwise; NIL elsewhere."
-  #+sbcl `((sb-c:jump-table ,(if enable 1 0)))
-  #-sbcl (progn enable nil))
+  ;; Older SBCLs (Ubuntu 24.04's 2.2.9) have no such quality.
+  #+#.(cl:if (cl:and (cl:find-package "SB-C") (cl:find-symbol "JUMP-TABLE" "SB-C")) '(and) '(or))
+  `((,(find-symbol "JUMP-TABLE" "SB-C") ,(if enable 1 0)))
+  #-#.(cl:if (cl:and (cl:find-package "SB-C") (cl:find-symbol "JUMP-TABLE" "SB-C")) '(and) '(or))
+  (progn enable nil))
 
 ;;; SML strings are made by the run time and the Basis as fresh strings
 ;;; (SUBSEQ, CONCATENATE, COERCE, MAKE-STRING, READ-LINE), never with a fill
