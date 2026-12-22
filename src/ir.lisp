@@ -2745,6 +2745,71 @@ fresh one; its free variables stay."
                      (t x))))
       (copy template))))
 
+;;; The types of an inlined copy of a polymorphic function, at the types of
+;;; its call.
+
+(defun ir-match-type (pattern type bindings)
+  "BINDINGS, an alist from the ids of type variables to types, extended by
+what TYPE, an instance of PATTERN, has at PATTERN's type variables."
+  (cond ((or (null pattern) (null type)) bindings)
+        ((eq (first pattern) :tyvar)
+         (if (assoc (second pattern) bindings)
+             bindings
+             (acons (second pattern) type bindings)))
+        ((not (eq (first pattern) (first type))) bindings)
+        (t
+         (flet ((match-all (patterns types)
+                  (loop for p in patterns
+                        for x in types
+                        do (setf bindings (ir-match-type p x bindings)))
+                  bindings))
+           (ecase (first pattern)
+             (:arrow (match-all (rest pattern) (rest type)))
+             (:record (loop for (label . p) in (second pattern)
+                            do (setf bindings (ir-match-type p (ir-field-type type label)
+                                                             bindings)))
+              bindings)
+             (:con (if (and (string= (ir-tycon-name (second pattern))
+                                     (ir-tycon-name (second type)))
+                            (= (length pattern) (length type)))
+                       (match-all (cddr pattern) (cddr type))
+                       bindings)))))))
+
+(defun ir-specialize-types (fn args result)
+  "FN, a fresh copy of a function term, with the type variables of its type
+replaced by the types it is applied at: ARGS, as many arguments as FN has
+parameters or, for a chain of :fn nodes, one for each, and RESULT, the
+type of the application."
+  (let ((bindings nil)
+        (type (ir-type fn)))
+    (when type
+      (if (= (length (third fn)) (length args) 1)
+          (setf bindings (ir-match-type (ir-arrow-domain type) (ir-type (first args)) bindings)
+                type (ir-arrow-range type))
+          (if (= (length (third fn)) (length args))
+              (setf bindings
+                    (loop for arg in args
+                          for i from 1
+                          do (setf bindings
+                                   (ir-match-type (ir-field-type (ir-arrow-domain type)
+                                                                 (princ-to-string i))
+                                                  (ir-type arg) bindings))
+                          finally (return bindings))
+                    type (ir-arrow-range type))
+              (dolist (arg args)
+                (setf bindings (ir-match-type (ir-arrow-domain type) (ir-type arg) bindings)
+                      type (ir-arrow-range type)))))
+      (setf bindings (ir-match-type type result bindings)))
+    (if (null bindings)
+        fn
+        (labels ((copy (x)
+                   (cond ((atom x) x)
+                         ((and (eq (car x) :tyvar) (integerp (cadr x)))
+                          (let ((binding (assoc (cadr x) bindings)))
+                            (if binding (cdr binding) x)))
+                         (t (cons (copy (car x)) (copy (cdr x)))))))
+          (copy fn)))))
+
 ;;; Simplification
 
 (defvar *ir-census* nil
@@ -3356,14 +3421,22 @@ NIL."
                       (or (not copy) (<= (ir-size known) *sml-ir-inline-size*)))
              (return-from ir-simplify-application
                (ir-with-type
-                (ir-simplify-node (ir-beta (if copy (ir-instantiate known) known)
+                (ir-simplify-node (ir-beta (if copy
+                                               (ir-specialize-types (ir-instantiate known)
+                                                                    (third tuple)
+                                                                    (ir-type node))
+                                               known)
                                            (third tuple))
                                   env)
                 (ir-type node)))))
          (if (and known (= (length (third known)) 1)
                   (or (not copy) (<= (ir-size known) *sml-ir-inline-size*)))
              (ir-with-type
-              (ir-simplify-node (ir-beta (if copy (ir-instantiate known) known) (list arg))
+              (ir-simplify-node (ir-beta (if copy
+                                             (ir-specialize-types (ir-instantiate known)
+                                                                  (list arg) (ir-type node))
+                                             known)
+                                         (list arg))
                                 env)
               (ir-type node))
              (ir :app (ir-type node) function arg)))))))
@@ -3376,7 +3449,10 @@ NIL."
                (or (= (length (third template)) (length args))
                    (and (get cell 'sml-curried-worker)
                         (= (ir-curried-depth template) (length args)))))
-          (ir-with-type (ir-simplify-node (ir-beta-curried (ir-instantiate template) args)
+          (ir-with-type (ir-simplify-node (ir-beta-curried
+                                           (ir-specialize-types (ir-instantiate template)
+                                                                args (ir-type node))
+                                           args)
                                           env)
                         (ir-type node))
           (ir :call (ir-type node) worker args cell)))))

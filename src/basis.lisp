@@ -108,17 +108,53 @@ earlier basis keeps the earlier package's symbols."
         (forget *sml-signature-expressions*)))
     (ensure-sml-package name)))
 
+(defparameter *sml-typed-basis-files*
+  '("List" "ListPair" "Vector" "VectorSlice" "Array" "ArraySlice" "RealArray" "Array2")
+  "The Basis sources compiled with the native checker's types, by name.
+The code generator believes the types: a file belongs here only if its
+sources tell the truth about the values, above all that `int' is a fixnum.
+They do not in IntInf (whose int is Int.int, but unbounded), in the files
+that use LargeInt, or in the stream structures (whose streams are `int').")
+
+(defun compile-sml-basis-file (file package checker)
+  "Compile the Basis source FILE in PACKAGE, with the types CHECKER finds if
+it is one of *SML-TYPED-BASIS-FILES*, and extend CHECKER's session, which
+starts from the Definition's initial basis, by what FILE binds."
+  (let ((*sml-package* package)
+        (sessions (native-type-checker-sessions checker))
+        (cl-sml.types::*native-match-warnings* nil)
+        (cl-sml.types::*native-unchecked-long-ids* nil))
+    (symbol-macrolet ((env (gethash (sml-session-key) sessions)))
+      (unless env (setf env (cl-sml.types::starting-env)))
+      (cond
+        ((member (pathname-name file) *sml-typed-basis-files* :test #'string=)
+         (let ((*sml-type-checker* checker))
+           (compile-sml-file file :package package)))
+        (t
+         (let ((increment
+                 (let ((cl-sml.types::*annotations* (make-hash-table :test 'eq))
+                       (cl-sml.types::*warnings* nil))
+                   (cl-sml.types::elaborate-program
+                    env
+                    (uiop:read-file-string file :external-format *sml-external-format*)
+                    :filename (namestring file)
+                    :scopes (or (sml-package-parse-scopes package)
+                                (list *sml-builtin-scope*))))))
+           (setf env (cl-sml.types::env-plus env increment))
+           (compile-sml-file file :package package)))))))
+
 (defun compile-sml-basis (&optional (directory (sml-basis-directory)))
   "Compile and run the Basis Library sources in DIRECTORY in the basis
 package.  Returns a form that recreates the basis in a fresh image."
   (let* ((package (fresh-sml-basis-package))
          (*sml-type-checker* nil)
          (*record-sml-lisp-source* nil)
+         (checker (make-native-type-checker))
          (hoisted-forms nil)
          (declaration-forms nil))
     (with-sml-cell-reservations
       (dolist (file (sml-basis-source-files directory))
-        (let ((form (compile-sml-file file :package package))
+        (let ((form (compile-sml-basis-file file package checker))
               (*sml-package* package)
               (*sml-current-directory* directory))
           (eval form)
