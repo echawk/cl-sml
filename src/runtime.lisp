@@ -1410,11 +1410,17 @@ NIL if TYNAME is not a word type."
 ;;; of another representation is converted (reals) or reduced (words), never
 ;;; an error, so they are safe at any optimization policy.
 
+(declaim (ftype (function (t) (values double-float &optional)) sml-coerce-double))
+(defun sml-coerce-double (x)
+  (coerce x 'double-float))
+
 (declaim (inline sml-double))
 (defun sml-double (x)
   "Real X as a double-float (SML reals are doubles; this only informs the
-CL compiler, and converts the odd rational or single-float from Lisp)."
-  (if (typep x 'double-float) x (coerce x 'double-float)))
+CL compiler, and converts the odd rational or single-float from Lisp).  The
+conversion is a call: in a branch for real arrays that types rule out, X may
+be known not to be a number, and an open COERCE would be warned about."
+  (if (typep x 'double-float) x (sml-coerce-double x)))
 
 (defmacro sml-double-nan-p (x)
   `(portable-double-nan-p ,x))
