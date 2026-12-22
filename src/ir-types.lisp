@@ -62,7 +62,8 @@ unresolved stands for its class's default, as the checker defaults it."
                       ((string= name "exn") cl-sml.types::*t-exn*)
                       ((string= name "list") cl-sml.types::*t-list*)
                       ((string= name "ref") cl-sml.types::*t-ref*)
-                      ((string= name "vector") cl-sml.types::*t-vector*))))
+                      ((string= name "vector") cl-sml.types::*t-vector*)
+                      ((string= name "option") cl-sml.types::*t-option*))))
     (and tyname (list :con (ir-tycon-of-tyname tyname)))))
 
 ;;; Declarations (IR-DECLARATIONS-OF): what the checker's environments say
@@ -104,3 +105,19 @@ under KEY (:ENV, or :MEMBERS for a structure after ascription) on DEC."
   (let ((env (ir-checker-annotation dec key)))
     (and env (cl-sml.types::env-p env)
          (values (ir-checker-type-bindings env) (ir-checker-value-bindings env)))))
+
+(defun ir-note-datatype-layouts (dec)
+  "Record how the values of the datatypes of top-level declaration DEC are
+represented, for the equality of the code compiled next (*IR-DATATYPE-LAYOUTS*)."
+  (dolist (binding (nth-value 0 (ir-checker-declaration-env dec :env)))
+    (destructuring-bind (name arity kind params body constructors) binding
+      (declare (ignore name arity kind params))
+      (when (and (consp body) (eq (first body) :con))
+        (setf (gethash (second body) *ir-datatype-layouts*)
+              (loop for (constructor type) in constructors
+                    for def = (find constructor (third dec) :key #'second :test #'equal)
+                    when (and def (fourth def) (eq (first type) :arrow))
+                      collect (list (target-sml-symbol constructor)
+                                    (datatype-constructor-flat-arity def)
+                                    (second type)
+                                    (mapcar #'second (cddr (third type))))))))))

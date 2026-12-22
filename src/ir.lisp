@@ -2726,9 +2726,10 @@ order of appearance and type constructors lose their stamps."
                           (setf (gethash x tycons)
                                 (let ((copy (copy-ir-tycon x)))
                                   (setf (ir-tycon-stamp copy)
-                                        (if (some (lambda (entry)
-                                                    (ir-base-type-p (list :con x) (car entry)))
-                                                  *ir-representation-types*)
+                                        (if (or (some (lambda (entry)
+                                                        (ir-base-type-p (list :con x) (car entry)))
+                                                      *ir-representation-types*)
+                                                (ir-base-type-p (list :con x) "option"))
                                             :base
                                             0))
                                   copy))))
@@ -3266,39 +3267,180 @@ takes apart replaced by a variable per field."
   (find-if (lambda (name) (ir-base-type-p type name))
            '("int" "real" "word" "char" "string")))
 
-(defun ir-equality-type-p (type &optional (depth 0))
-  "Can the equality of values of TYPE be open code (IR-EQUALITY-FORM): a
-Basis type compared by EQL or as strings, a datatype of nullary
-constructors, or a tuple or record of such?"
-  (and type (< depth 4)
+;;; Equality at a known type (docs/ROADMAP.md, item 14).  The code compares
+;;; the parts whose types are known by the operation for that type and the
+;;; others (type variables, vectors, abstract types, datatypes declared
+;;; where their layout is not recorded) by SML-EQUAL.  Lists and datatypes,
+;;; which may be recursive, get a local function each per instance.
+
+(defvar *ir-datatype-layouts* (make-portable-weak-eq-hash-table)
+  "IR-TYCONs of the datatypes declared at top level or in structures -> the
+constructors that take an argument: ((tag flat-arity argument-type
+type-parameter-ids) ...); see SML-CONSTRUCTOR-ARITY.")
+
+(defparameter *ir-equality-function-limit* 8
+  "How many local functions the code of one comparison may have; the types
+beyond them are compared by SML-EQUAL.")
+
+(defvar *ir-equality-functions* nil
+  "((type . name) ...) of the comparison being emitted, and in the cdr of
+this list's first element, their definitions.")
+
+(defun ir-datatype-layout (type)
+  "The constructors of the datatype instance TYPE that take an argument, as
+in *IR-DATATYPE-LAYOUTS* with the instance's types, or NIL."
+  (if (ir-base-type-p type "option")
+      `((nil 0 ,(third type)))
+      (let ((arguments (cddr type)))
+        (loop for (tag arity argument params) in (gethash (second type) *ir-datatype-layouts*)
+              collect (labels ((instance (x)
+                                 (cond ((atom x) x)
+                                       ((and (eq (first x) :tyvar) (position (second x) params))
+                                        (nth (position (second x) params) arguments))
+                                       (t (cons (instance (car x)) (instance (cdr x)))))))
+                        (list tag arity (instance argument)))))))
+
+(defun ir-equality-test (type)
+  "The predicate that compares values of the unstructured type TYPE: EQL, EQ
+or SML-STRING=, or NIL."
+  (when (eq (first type) :con)
+    (cond ((ir-base-type-p type "string") 'sml-string=)
+          ((some (lambda (name) (ir-base-type-p type name)) '("int" "word" "char")) 'eql)
+          ((eq (ir-tycon-equality (second type)) :ref) 'eq)
+          ((let ((constructors (ir-tycon-constructors (second type))))
+             (and constructors (notany #'cdr constructors)
+                  (ir-tycon-equality (second type))
+                  (not (ir-base-type-p type "list"))))
+           'eq))))
+
+(defun ir-equality-type-p (type)
+  "Is the code of IR-EQUALITY-FORM at TYPE better than SML-EQUAL?"
+  (and type
        (case (first type)
-         (:con (or (some (lambda (name) (ir-base-type-p type name))
-                         '("int" "word" "char" "string"))
-                   (let ((constructors (ir-tycon-constructors (second type))))
-                     (and constructors (notany #'cdr constructors)
-                          (ir-tycon-equality (second type))))))
+         (:con (or (ir-equality-test type)
+                   (if (ir-base-type-p type "list")
+                       (ir-equality-type-p (third type))
+                       (and (ir-datatype-layout type) t))))
          (:record (and (not (third type))
-                       (every (lambda (field) (ir-equality-type-p (cdr field) (1+ depth)))
-                              (second type))))
+                       (some (lambda (field) (ir-equality-type-p (cdr field)))
+                             (second type))))
          (t nil))))
 
 (defun ir-equality-form (type a b)
-  "The CL form comparing A and B, variables holding values of TYPE (see
-IR-EQUALITY-TYPE-P), by SML's equality."
-  (case (first type)
-    (:con (if (ir-base-type-p type "string") `(sml-string= ,a ,b) `(eql ,a ,b)))
-    (:record
-     `(and ,@(loop for field in (second type)
-                   for i from 1
-                   collect (let ((x (gensym "X")) (y (gensym "Y")))
-                             `(let ((,x (svref ,a ,i)) (,y (svref ,b ,i)))
-                                ,(ir-equality-form (cdr field) x y))))))))
+  "The CL form comparing A and B, variables holding values of TYPE, by SML's
+equality."
+  (let* ((*ir-equality-functions* (list (list nil)))
+         (form (ir-equality-code type a b))
+         (definitions (cdr (first *ir-equality-functions*))))
+    (if definitions
+        `(labels ,(reverse definitions) ,form)
+        form)))
+
+(defun ir-equality-code (type a b)
+  (let ((test (and type (ir-equality-test type))))
+    (cond
+      (test `(,test ,a ,b))
+      ((not (ir-equality-type-p type)) `(sml-equal ,a ,b))
+      ((eq (first type) :record)
+       `(and ,@(ir-equality-field-codes (mapcar #'cdr (second type)) a b)))
+      (t
+       (let ((name (or (cdr (assoc type (rest *ir-equality-functions*) :test #'equal))
+                       (ir-equality-function type))))
+         (if name `(,name ,a ,b) `(sml-equal ,a ,b)))))))
+
+(defun ir-equality-field-codes (types a b)
+  "The forms comparing slots 1, 2, ... of the vectors A and B, of TYPES:
+those that end at once first, but the last (which may be a tail call) is
+the last of the others."
+  (let ((forms (loop for type in types
+                     for i from 1
+                     for x = (gensym "X")
+                     for y = (gensym "Y")
+                     collect (cons (and (ir-equality-test type)
+                                        (not (eq (ir-equality-test type) 'sml-string=)))
+                                   `(let ((,x (svref ,a ,i)) (,y (svref ,b ,i)))
+                                      ,(ir-equality-code type x y))))))
+    (append (loop for (first . form) in forms when first collect form)
+            (loop for (first . form) in forms unless first collect form))))
+
+(defun ir-equality-function (type)
+  "Define a local function that compares values of TYPE, a list or datatype
+type; its name, or NIL when there are too many."
+  (when (< (length (rest *ir-equality-functions*)) *ir-equality-function-limit*)
+    (let ((name (gensym (format nil "~A=" (ir-tycon-name (second type)))))
+          (a (gensym "A"))
+          (b (gensym "B")))
+      (setf (rest *ir-equality-functions*)
+            (acons type name (rest *ir-equality-functions*)))
+      (push `(,name (,a ,b)
+               ;; Like SML-EQUAL: the types are known.
+               (declare (optimize (speed 1) (safety 0) (debug 0)))
+               ,(if (ir-base-type-p type "list")
+                    (let ((x (gensym "X")) (y (gensym "Y")))
+                      `(loop
+                         (cond ((eq ,a ,b) (return t))
+                               ((or (null ,a) (null ,b)) (return nil))
+                               ((let ((,x (car (the cons ,a))) (,y (car (the cons ,b))))
+                                  ,(ir-equality-code (third type) x y))
+                                (setq ,a (cdr (the cons ,a)) ,b (cdr (the cons ,b))))
+                               (t (return nil)))))
+                    `(or (eq ,a ,b) ,(ir-equality-datatype-code (ir-datatype-layout type) a b))))
+            (cdr (first *ir-equality-functions*)))
+      name)))
+
+(defun ir-equality-datatype-code (constructors a b)
+  "The form comparing A and B, values of a datatype that are not EQ, whose
+CONSTRUCTORS with an argument are as IR-DATATYPE-LAYOUT gives them."
+  (flet ((dispatch (tag clauses)
+           ;; The tag needs no test when no other constructor has an argument.
+           (if (rest constructors)
+               `(case ,tag
+                  ,@(loop for (symbol form) in clauses collect `((,symbol) ,form))
+                  (t (sml-equal ,a ,b)))
+               (second (first clauses)))))
+    (let ((boxed (loop for (tag arity type) in constructors
+                       when (eql arity 0)
+                         collect (let ((x (gensym "X")) (y (gensym "Y")))
+                                   `(,tag (let ((,x (cdr ,a)) (,y (cdr ,b)))
+                                            ,(ir-equality-code type x y))))))
+          (flat (loop for (tag arity type) in constructors
+                      unless (eql arity 0)
+                        collect `(,tag (and ,@(ir-equality-field-codes
+                                               (mapcar #'cdr (second type)) a b))))))
+      `(cond
+         ,@(when boxed
+             `(((consp ,a)
+                (and (consp ,b)
+                     ,@(when (rest constructors) `((eq (car ,a) (car ,b))))
+                     ,(dispatch `(car ,a) boxed)))))
+         ,@(when flat
+             `(((simple-vector-p ,a)
+                (and (simple-vector-p ,b)
+                     ,@(when (rest constructors) `((eq (svref ,a 0) (svref ,b 0))))
+                     ,(dispatch `(svref ,a 0) flat)))))
+         (t nil)))))
+
+(defun ir-nullary-constructor-p (node)
+  "Does NODE denote a constant of its datatype: a constructor without an
+argument, or nil?"
+  (let ((type (ir-type node)))
+    (and (consp type) (eq (first type) :con)
+         (case (ir-kind node)
+           (:ref (and (symbolp (third node))
+                      (eql (sml-constructor-arity (third node)) 0)))
+           (:prim (and (equal (third node) '(:list)) (null (fourth node))))))))
 
 (defun ir-specialize-generic-primitive (op args)
   "OP, the generic operator of plain-mode code (here, a function inlined
 from the Basis, which is compiled without the checker), resolved like the
 checker resolves overloading when its operands' types are now known, or
 NIL."
+  (when (and (eq (first op) :binary) (= (length args) 2)
+             (member (second op) '(sml-= sml-<>))
+             (some #'ir-nullary-constructor-p args))
+    ;; Constants are symbols.
+    (return-from ir-specialize-generic-primitive
+      (list :equality 'eq (eq (second op) 'sml-<>))))
   (when (and (eq (first op) :binary) (= (length args) 2)
              (member (second op) '(sml-= sml-<>))
              (ir-equality-type-p (ir-type (first args))))

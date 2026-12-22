@@ -1207,3 +1207,68 @@ val _ = F.chDir old
 val _ = line [Bool.toString (F.fullPath (at \"b*\") = F.fullPath d ^ \"/b*\"), here,
               Bool.toString (F.isLink (at \"sub[1]\")), Bool.toString (F.isLink (at \"a[1].txt\"))]
 val _ = (app (F.remove o at) files; F.rmDir (at \"sub[1]\"); F.rmDir d)"))))
+
+
+(test equality-at-datatypes
+  ;; Equality at a known type is compiled for the type; at a type variable
+  ;; it is SML-EQUAL.  Compare the two on all pairs of values.
+  (is (string= (lines "exp 12 true" "tree 5 true" "nest 4 true" "mutual 5 true" "fields 7 true"
+                      "refs 4 true" "list 6 true" "option 4 true" "opaque 3 true" "functor 3 true"
+                      "local 4 true" "copy 3 true" "redeclared 4 true" "myoption 3 true"
+                      "constants true false true true false")
+               (run-sml "val unknown = ref 0
+fun poly (x : ''a, y : ''a) = (unknown := !unknown + 1; if !unknown < 0 then false else x = y)
+fun check name typed vs =
+  let val pairs = List.concat (map (fn x => map (fn y => (x, y)) vs) vs)
+      val same = length (List.filter typed pairs)
+  in print (name ^ \" \" ^ Int.toString same ^ \" \"
+            ^ Bool.toString (List.all (fn p => typed p = poly p) pairs) ^ \"\\n\") end
+
+datatype exp = Var of string | Num of int | Big of IntInf.int | Add of exp * exp | Neg of exp
+             | At of {line : int, name : string} | U of unit | Hole
+fun sum n = if n = 0 then Num 0 else Add (sum (n - 1), Num n)
+val _ = check \"exp\" (fn (a : exp, b) => a = b)
+  [Var \"a\", Var (str #\"a\"), Num 1, Big (IntInf.pow (2, 70)), Neg (Num 1), sum 3, sum 4,
+   At {line = 1, name = \"x\"}, U (), Hole]
+datatype ('b, 'a) tree = Leaf | Node of ('b, 'a) tree * 'a * 'b * ('b, 'a) tree
+fun t (n, s) = if n = 0 then Leaf else Node (t (n - 1, s), n, s, Leaf)
+val _ = check \"tree\" (fn (a : (string, int) tree, b) => a = b)
+  [Leaf, t (3, \"x\"), t (3, \"y\"), t (4, \"x\"), Node (Leaf, 1, \"x\", t (1, \"x\"))]
+(* not regular: each level is another instance *)
+datatype 'a nest = Nil | Cons of 'a * ('a * 'a) nest
+fun deep (n, x : int) = Cons (x, if n = 0 then Nil else
+  Cons ((x, x), Cons (((x, x), (x, n)), Nil)))
+val _ = check \"nest\" (fn (a : int nest, b) => a = b) [Nil, deep (0, 1), deep (1, 1), deep (2, 1)]
+datatype even = Z | E of odd and odd = O of even
+val _ = check \"mutual\" (fn (a : even, b) => a = b) [Z, E (O Z), E (O (E (O Z))), E (O (E (O (E (O Z)))))
+  , E (O (E (O (E (O (E (O Z)))))))]
+datatype f = F of int vector * char list | G of (int * string option) list | H of bool * word * f option
+val _ = check \"fields\" (fn (a : f * int, b) => a = b)
+  [(F (Vector.fromList [1, 2], [#\"a\"]), 1), (F (Vector.fromList [1, 2], [#\"b\"]), 1), (G [], 1),
+   (G [(1, SOME \"x\")], 1), (G [(1, NONE)], 1), (H (true, 0w1, NONE), 1), (H (true, 0w1, SOME (G [])), 1)]
+datatype r = R of int ref * int array
+val r1 = ref 1 val r2 = ref 1 val a1 = Array.fromList [1] val a2 = Array.fromList [1]
+val _ = check \"refs\" (fn (a : r, b) => a = b) [R (r1, a1), R (r2, a1), R (r1, a2), R (r2, a2)]
+val _ = check \"list\" (fn (a : (int * string) list, b) => a = b)
+  [[], [(1, \"a\")], [(1, \"b\")], [(1, \"a\"), (2, \"b\")], [(2, \"b\")], [(1, \"a\"), (2, \"b\"), (3, \"\")]]
+val _ = check \"option\" (fn (a : int option option, b) => a = b) [NONE, SOME NONE, SOME (SOME 1), SOME (SOME 2)]
+structure S :> sig eqtype t val a : t val b : t val c : t datatype u = X of t | Y end =
+  struct datatype t = A of int | B of t * t val a = A 1 val b = B (a, a) val c = B (a, b)
+         datatype u = X of t | Y end
+val _ = check \"opaque\" (fn (a : S.u, b) => a = b) [S.X S.a, S.X S.b, S.Y]
+functor M (eqtype t val x : t) = struct datatype d = P of t * int | Q of d | N end
+structure M1 = M (type t = string val x = \"\")
+val _ = check \"functor\" (fn (a : M1.d, b) => a = b) [M1.P (\"a\", 1), M1.Q (M1.P (\"a\", 1)), M1.N]
+val _ = let datatype l = A of int * int | B of string | C
+        in check \"local\" (fn (a : l, b) => a = b) [A (1, 2), A (2, 1), B \"x\", C] end
+datatype copy = datatype exp
+val _ = check \"copy\" (fn (a : copy, b) => a = b) [Num 1, Hole, Add (Num 1, Hole)]
+val old = Num 1
+datatype num = Num of int * int | Add of num
+val _ = check \"redeclared\" (fn ((a, x : exp), (b, y)) => a = b andalso x = y)
+  [(Num (1, 2), old), (Num (2, 1), old), (Add (Num (1, 2)), old), (Num (1, 2), Hole)]
+datatype 'a option = NONE | SOME of 'a * 'a
+val _ = check \"myoption\" (fn (a : int option, b) => a = b) [NONE, SOME (1, 2), SOME (2, 1)]
+fun id x = x
+val _ = print (String.concatWith \" \" (\"constants\" :: map Bool.toString
+  [id Hole = Hole, id (Neg Hole) = Hole, id [1] <> [], [] = tl [1], NONE = id (SOME (1, 1))]) ^ \"\\n\")"))))

@@ -412,15 +412,26 @@ all Lisps. With the checker, the compiler already specializes overloaded
 operators; extend that to the case without the checker, and to every
 use.
 
-### 14. Specialize equality (M) — partly done
+### 14. Specialize equality (M) — done
 
 **Done (2026-11-02):** with the native checker, `=` and `<>` compile to
 `eql` at int, word, char, IntInf and the sized integer and word types,
 to `eq` at refs and at datatypes whose constructors are all nullary
 (bool, order, enumerations), and to `string=` at string
-(`cl-sml.types:native-equality-kind`). Other types, and polymorphic
-`''a`, keep `sml-equal`. Still to do: one equality function per
-datatype, and arrays by `eq`.
+(`cl-sml.types:native-equality-kind`). Polymorphic `''a` keeps
+`sml-equal`.
+
+**Done (2026-12-22):** equality at tuples, records, lists, options and
+datatypes is compiled for the type (`ir-equality-form`): a comparison
+gets a local function for each list or datatype instance it needs, up to
+`*ir-equality-function-limit*`, which compares fields by their types'
+operations and iterates on the last one.  The representation of a
+datatype's constructors is recorded when it is declared
+(`*ir-datatype-layouts*`); types whose layout is not known there
+(abstract types, instances of functors, datatypes loaded from a FASL)
+and type variables are compared by `sml-equal`.  Comparing with a
+constant constructor (`x = NONE`, `l = []`) is `eq`, and so are arrays.
+`dataeq` in `t/bench` went from 0.19 s to 0.09 s.
 
 **Today:** `=` and `<>` use `equal` at all types (`src/runtime.lisp:857`).
 

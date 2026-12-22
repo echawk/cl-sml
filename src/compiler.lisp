@@ -2783,6 +2783,8 @@ calls it with the fields of its argument."
      (let ((ctors (third ast)))
        (dolist (c ctors)
          (note-sml-plain-binding (current-qualified-sml-name (second c))))
+       (when (and (native-sml-static-facts-p) (null *functor-scope-variables*))
+         (funcall 'ir-note-datatype-layouts ast))
        `(progn
           ,@(mapcar (lambda (c)
                       (let* ((cname (target-sml-symbol (second c)))
