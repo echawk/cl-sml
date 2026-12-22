@@ -1083,3 +1083,20 @@ val _ = print (String.concatWith \" \" [String.concat [\"ab\", \"\", \"cd\"], St
   CharVector.update (\"abc\", 1, #\"X\"), t (fn () => CharVector.update (\"abc\", 3, #\"X\")),
   Int.toString (Vector.sub (Vector.update (v, 1, 9), 1)),
   t (fn () => Int.toString (Vector.length (Vector.update (v, 3, 0))))] ^ \"\\n\")"))))
+
+(test real-and-word-conversions-inline
+  ;; Real.fromInt, Real.floor and the like and the word structures' + - *
+  ;; are opened by the compiler; at the edges they agree with the run time.
+  (is (string= (lines "3.0 ~4 ~3 ~3 ~4 2 2 1000000000000000000 Overflow Overflow Domain 4.61168601843E18 FFFFFFFF 1 FE 3FFFFFFFFFFFFFFF false false true")
+               (run-sml "fun t f = (Int.toString (f ()) handle Overflow => \"Overflow\" | Domain => \"Domain\")
+fun id x = x
+val x = id ~3.5
+val nan = id (0.0 / 0.0)
+val _ = print (String.concatWith \" \" [Real.toString (real (id 3)),
+  t (fn () => floor x), t (fn () => ceil x), t (fn () => trunc x), t (fn () => round x),
+  t (fn () => round (id 2.5)), t (fn () => round (id 1.5)),
+  t (fn () => floor (id 1E18)), t (fn () => floor (id 1E19)), t (fn () => trunc (id (1.0 / 0.0))),
+  t (fn () => round nan), Real.toString (Real.fromInt (id (valOf Int.maxInt))),
+  Word32.toString (Word32.- (id 0w0, 0w1)), Word32.toString (Word32.* (id 0wxFFFFFFFF, 0wxFFFFFFFF)),
+  Word8.toString (Word8.+ (id 0wxFF, 0wxFF)), Word.toString (Word.- (id 0w0, 0w1)),
+  Bool.toString (nan > 1.0), Bool.toString (id 1.0 < nan), Bool.toString (id 1.0 < id (1.0 / 0.0))] ^ \"\\n\")"))))

@@ -2304,6 +2304,8 @@ whole body when it does real arithmetic (see SML-IEEE)."
     ("Array.sub" . 2) ("Array.update" . 3) ("Array.length" . 1)
     ("Math.sqrt" . 1) ("Math.sin" . 1) ("Math.cos" . 1) ("Math.tan" . 1)
     ("Math.atan" . 1) ("Math.exp" . 1)
+    ("Real.fromInt" . 1) ("Real.floor" . 1) ("Real.ceil" . 1) ("Real.trunc" . 1)
+    ("Real.round" . 1)
     ("String.<" . 2) ("String.<=" . 2) ("String.>" . 2) ("String.>=" . 2)
     ("Char.<" . 2) ("Char.<=" . 2) ("Char.>" . 2) ("Char.>=" . 2)
     ("Int.<" . 2) ("Int.<=" . 2) ("Int.>" . 2) ("Int.>=" . 2))
@@ -2311,7 +2313,7 @@ whole body when it does real arithmetic (see SML-IEEE)."
 name -> number of arguments (N > 1 means an N-tuple).")
 
 (defun ir-word-operation-arity (operation)
-  (cond ((member operation '("xorb" "orb" "andb" "<<" ">>" "~>>") :test #'string=) 2)
+  (cond ((member operation '("xorb" "orb" "andb" "<<" ">>" "~>>" "+" "-" "*") :test #'string=) 2)
         ((member operation '("notb" "toInt" "fromInt") :test #'string=) 1)))
 
 (defun ir-basis-primitive-arity (name)
@@ -2325,13 +2327,14 @@ name -> number of arguments (N > 1 means an N-tuple).")
   "Can primitive NAME neither raise nor have an effect?"
   (multiple-value-bind (bits operation) (ir-word-structure-bits name)
     (if bits
-        (member operation '("xorb" "orb" "andb" "<<" ">>" "~>>" "notb" "fromInt")
+        (member operation '("xorb" "orb" "andb" "<<" ">>" "~>>" "notb" "fromInt" "+" "-" "*")
                 :test #'string=)
         (member name '("String.size" "Char.ord" "Vector.length" "Array.length"
                        "String.<" "String.<=" "String.>" "String.>="
                        "Char.<" "Char.<=" "Char.>" "Char.>="
                        "Int.<" "Int.<=" "Int.>" "Int.>="
-                       "Math.sqrt" "Math.sin" "Math.cos" "Math.tan" "Math.atan" "Math.exp")
+                       "Math.sqrt" "Math.sin" "Math.cos" "Math.tan" "Math.atan" "Math.exp"
+                       "Real.fromInt")
                 :test #'string=))))
 
 (defvar *ir-primitive-node* nil
@@ -2358,6 +2361,10 @@ not a real array (SML-ARRAY-SUB)."
               ((:|xorb| :|orb| :|andb|)
                `(,(ecase operation (:|xorb| 'logxor) (:|orb| 'logior) (:|andb| 'logand))
                  ,(w (first args)) ,(w (second args))))
+              ((:+ :- :*)
+               `(ldb (byte ,bits 0)
+                     (,(ecase operation (:+ '+) (:- '-) (:* '*))
+                      ,(w (first args)) ,(w (second args)))))
               (:|notb| `(ldb (byte ,bits 0) (lognot ,(w (first args)))))
               (:|fromInt| `(ldb (byte ,bits 0) ,(first args)))
               (:|toInt| `(sml-check-int ,(w (first args))))
@@ -2398,6 +2405,12 @@ not a real array (SML-ARRAY-SUB)."
                `(sml-generic-array-update ,@args)
                `(sml-array-update ,@args)))
           ((string= name "Array.length") `(sml-array-length ,@args))
+          ((string= name "Real.fromInt") `(sml-real-from-int ,@args))
+          ((member name '("Real.floor" "Real.ceil" "Real.trunc" "Real.round") :test #'string=)
+           `(sml-real-to-int ,(cdr (assoc name '(("Real.floor" . floor) ("Real.ceil" . ceiling)
+                                                 ("Real.trunc" . truncate) ("Real.round" . round))
+                                          :test #'string=))
+                             ,@args))
           ((member name '("Math.sqrt" "Math.sin" "Math.cos" "Math.tan" "Math.atan" "Math.exp")
                    :test #'string=)
            `(sml-ieee (,(cdr (assoc name '(("Math.sqrt" . sml-real-sqrt) ("Math.sin" . sin)

@@ -109,7 +109,8 @@ earlier basis keeps the earlier package's symbols."
     (ensure-sml-package name)))
 
 (defparameter *sml-typed-basis-files*
-  '("List" "ListPair" "Vector" "VectorSlice" "Array" "ArraySlice" "RealArray" "Array2")
+  '("Option" "List" "ListPair" "Char" "String" "Substring" "Vector" "CharVector" "VectorSlice"
+    "CharVectorSlice" "Array" "CharArray" "ArraySlice" "CharArraySlice" "RealArray" "Array2")
   "The Basis sources compiled with the native checker's types, by name.
 The code generator believes the types: a file belongs here only if its
 sources tell the truth about the values, above all that `int' is a fixnum.

@@ -223,7 +223,11 @@ than traps."
 
 (defmacro portable-double-nan-p (x)
   "Is the double X a NaN?  Open-coded where the host has a primitive."
-  #+sbcl `(sb-ext:float-nan-p ,x)
+  ;; SBCL 2.2.9 on x86-64 calls FLOAT-NAN-P with X boxed; its bits need no
+  ;; box.
+  #+(and sbcl x86-64) `(> (logand (sb-kernel:double-float-bits ,x) #x7FFFFFFFFFFFFFFF)
+                          #x7FF0000000000000)
+  #+(and sbcl (not x86-64)) `(sb-ext:float-nan-p ,x)
   #-sbcl `(portable-float-nan-p ,x))
 
 (defun portable-float-nan-p (x)

@@ -1609,6 +1609,22 @@ infinities."
       (or (portable-rational-to-double v)
           (sml-real-infinity (minusp v)))))
 
+(defmacro sml-real-from-int (form)
+  "Real.fromInt of FORM, inline for fixnums."
+  (let ((v (gensym "I")))
+    `(let ((,v ,form))
+       (if (typep ,v 'fixnum) (coerce (the fixnum ,v) 'double-float) (sml-real ,v)))))
+
+(defmacro sml-real-to-int (function form)
+  "Real.floor and the like of FORM: FUNCTION is the CL function that
+rounds.  Inline for reals well inside Int's range; the others, infinities
+and NaNs (which compare false) are SML-REAL-TO-INTEGER's."
+  (let ((x (gensym "X")))
+    `(let ((,x ,form))
+       (if (and (typep ,x 'double-float) (sml-ieee (< -1d18 (the double-float ,x) 1d18)))
+           (values (,function (the (double-float -1d18 1d18) ,x)))
+           (sml-real-to-integer ,x #',function)))))
+
 (defun sml-int-to-string (value)
   (if (minusp value)
       (format nil "~~~A" (- value))
@@ -1670,7 +1686,12 @@ infinities."
   (coerce string 'list))
 
 (defun sml-implode (chars)
-  (coerce chars 'string))
+  (let ((result (make-string (length (the list chars))))
+        (i 0))
+    (declare (fixnum i))
+    (dolist (char chars result)
+      (setf (schar result i) (the character char))
+      (incf i))))
 
 (defun sml-ord (char)
   (char-code char))
