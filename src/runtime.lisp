@@ -1519,13 +1519,14 @@ are unordered (a NaN is involved)."
   "Equality of the strings A and B, which are mostly short and often
 differ in length: STRING= takes a general path first."
   (or (eq a b)
-      (let ((n (length a)))
-        (and (= n (length b))
-             (if (and (typep a '(simple-array character (*)))
-                      (typep b '(simple-array character (*))))
+      ;; The types first: LENGTH of a string of unknown type is a call.
+      (if (and (typep a '(simple-array character (*)))
+               (typep b '(simple-array character (*))))
+          (let ((n (length a)))
+            (and (= n (length b))
                  (loop for i of-type fixnum below n
-                       always (char= (schar a i) (schar b i)))
-                 (string= a b))))))
+                       always (char= (schar a i) (schar b i)))))
+          (string= a b))))
 
 (defun sml-equal (a b)
   "SML's polymorphic equality: structural on lists, tuples, records,

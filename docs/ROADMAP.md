@@ -130,6 +130,31 @@ suite 1085 (also passes with `CL_SML_IR_LINT=error`), ECL 1084, Core
 corpus native 63/63, modules corpus native 57/57, HOL corpus passes, real
 world native 97/119 (unchanged).
 
+### Measured 2026-12-22
+
+On another machine than the tables above: Linux x86-64, SBCL 2.2.9, native
+checker, best of three, `t/bench/run.lisp` (before is 21fac5d, with the fix
+that lets it build there).  `matmul`, `strings`, `lists`, `word32` and
+`mandel` are new.
+
+| program | before | after | consed before | consed after |
+|---|---|---|---|---|
+| `real` | 0.036 s | 0.012 s | 56 MB | 3 MB |
+| `match` | 1.83 s | 1.07 s | 1800 MB | 1800 MB |
+| `matmul` (Array2 of reals) | 1.64 s | 0.044 s | 9 MB | 9 MB |
+| `strings` (concat, fields, translate) | 3.99 s | 0.024 s | 19874 MB | 24 MB |
+| `lists` (List, ListPair) | 0.68 s | 0.25 s | 1495 MB | 585 MB |
+| `word32` (Word32 hash) | 0.20 s | 0.032 s | 197 MB | 0 |
+| `mandel` (256x256, 1000 iterations) | 0.17 s | 0.060 s | 262 MB | 1 MB |
+
+The others (`fib`, `tak`, `bst`, `eq`, `word`, `rec`) are unchanged.  Before,
+`strings` and `lists` needed a control stack larger than SBCL's default.
+What did it: the Basis's containers compiled with the checker's types;
+inlined polymorphic functions typed at their call; `String.concat` and
+`substring` as primitives; lists built by accumulation; int/real
+conversions and word arithmetic opened; a NaN test that boxes nothing
+(x86-64 only: elsewhere SBCL's own `float-nan-p` is used as before).
+
 ## Easy: local rewrites in the compiler, no types needed
 
 ### 1. Call binary primitives directly (S)

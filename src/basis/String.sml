@@ -89,7 +89,9 @@ struct
           EQUAL => collate'(f, s, t, i + 1)
         | other => other
 
-  val compare = collate Char.compare
+  (* cl-sml: the comparison of strings is a primitive *)
+  fun compare(s : string, t)  = if s = t then EQUAL
+                                else if s < t then LESS else GREATER
 
   val op<  = use{b = "String.<"}  : string * string -> bool
   val op<= = use{b = "String.<="} : string * string -> bool

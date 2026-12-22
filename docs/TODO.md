@@ -41,7 +41,9 @@
       common compiler has a word at least as wide as int.
     - Time-outs (performance, 120 s): count-graphs, fft, id-ray,
       mandelbrot, mc-ray, simple; aobench takes 27 s alone and can time out
-      when six programs run in parallel.
+      when six programs run in parallel.  Not measured again since the
+      Basis's containers are compiled with types (docs/ROADMAP.md,
+      "Measured 2026-12-22"), which is aimed at them.
   - [x] A structure declared by `let` (or by `local` inside one) is
     evaluated each time the expression is, with members of its own: they
     are lexical variables (`lexical-structure-form` in `src/ir.lisp`), so

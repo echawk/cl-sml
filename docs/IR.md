@@ -179,8 +179,9 @@ Coalton backend turns it off):
   (src/runtime.lisp, `*sml-handler-active*`).
 - **Primitives.**  `!` and `:=` in typed code are `svref` and its `setf`;
   `use{b = NAME}` is `(:prim (:basis-value NAME))`, the primitive looked up
-  at load time; Array, Vector, Math and the String, Char and Int
-  comparisons are opened like `String.sub` (`ir-emit-basis-primitive`).
+  at load time; Array, Vector, Math, the conversions between Int and Real,
+  and the String, Char and Int comparisons are opened like `String.sub`
+  (`ir-emit-basis-primitive`), as are the word structures' operations.
   An array is a simple-vector after the marker `:array`, or, when its
   elements are reals, a `(simple-array double-float (*))`; `Array.sub`
   tests which unless the element type is known not to be real.
@@ -207,8 +208,13 @@ type); nodes the lowering makes for itself take their types from their
 parts.  `ir-type-string` prints a type in SML syntax.
 
 Inline templates keep their types (made independent of the session by
-`ir-portable-types`).  The Basis is compiled without the checker, so its
-templates, and the nodes they bring into a simplified term, are untyped.
+`ir-portable-types`).  An inlined copy of a polymorphic function takes the
+types of its call (`ir-specialize-types`), so `Array.sub` of an array of
+reals is known to be a real.  The Basis's containers, characters and
+strings are compiled with the checker's types (`*sml-typed-basis-files*`,
+src/basis.lisp).  The rest of the Basis is compiled without them, because
+its sources call other things `int` (IntInf's unbounded integers, streams):
+its templates, and the nodes they bring into a simplified term, are untyped.
 
 ### The type lint
 

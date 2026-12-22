@@ -15,7 +15,8 @@
 (defvar *bench-expected*
   '(("fib" . 832040) ("tak" . 140) ("real" . 3288753) ("bst" . 460260)
     ("eq" . 1409666) ("word" . 15003428) ("rec" . 1432352292)
-    ("match" . 35900014)))
+    ("match" . 35900014) ("matmul" . 383) ("strings" . 540005) ("lists" . 50004373117)
+    ("word32" . 1885818269) ("mandel" . 16227067)))
 
 (defvar *bench-names*
   (or (cddr (uiop:raw-command-line-arguments)) (mapcar #'car *bench-expected*)))
