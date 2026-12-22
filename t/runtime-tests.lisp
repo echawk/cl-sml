@@ -198,7 +198,7 @@
          (progn
            (funcall ch-dir (namestring (asdf:system-relative-pathname "cl-sml" "t/testdata/")))
            (is (uiop:string-suffix-p (funcall get-dir (cl-sml::sml-unit))
-                                     "/testdata/"))
+                                     "/testdata"))
            (with-open-file (stream "text-io-input.txt" :direction :input)
              (is (string= "alpha" (read-line stream)))))
       (setf *default-pathname-defaults* original))))

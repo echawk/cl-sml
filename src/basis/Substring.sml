@@ -46,7 +46,7 @@ struct
 
   fun slice(ss, i, SOME m)    = slice'(ss, i, m)
     | slice(ss, i, NONE)      = slice'(ss, i, size ss - i)
-  and slice'((s, i, n), j, m) = (if j + m > n then raise Subscript else
+  and slice'((s, i, n), j, m) = (if j < 0 orelse j + m > n then raise Subscript else
                                  substring(s, i + j, m)
                                 ) handle Overflow => raise Subscript
 
@@ -86,16 +86,21 @@ struct
   fun taker p ss = #2(splitr p ss)
   fun dropr p ss = #1(splitr p ss)
 
+  (* cl-sml: compares in place; HaMLet's copies the substring at each
+   * position. *)
   fun position s' (s, i, n) =
       let
-        val (s, k, n') = position' s' (s, i, n)
+        val m = String.size s'
+        fun matches(k, j)  = j = m orelse
+                             String.sub(s', j) = String.sub(s, k + j) andalso
+                             matches(k, j + 1)
+        fun find k         = if k + m > i + n then i + n
+                             else if matches(k, 0) then k
+                             else find(k + 1)
+        val k = find i
       in
-        ((s, i, k - i), (s, k, n'))
+        ((s, i, k - i), (s, k, i + n - k))
       end
-  and position' s' (s, i, n) =
-      if String.size s' > n then (s, i + n, 0)
-      else if isPrefix s' (s, i, n) then (s, i, n)
-      else position' s' (triml 1 (s, i, n))
 
   fun span((s, i, n), (s', i', n')) =
       if Bool.not(s = s') orelse i' + n' < i

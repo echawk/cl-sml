@@ -1601,7 +1601,9 @@ equal to themselves."
 (defun sml-cos (v) (sml-math-guarded #'cos v))
 (defun sml-arctan (v) (sml-math-guarded #'atan v))
 (defun sml-exp (v) (sml-math-guarded #'exp v))
-(defun sml-ln (v) (sml-math-guarded #'log v))
+(defun sml-ln (v)
+  ;; Of a zero of either sign, the infinity below.
+  (if (zerop v) (sml-real-infinity t) (sml-math-guarded #'log v)))
 (defun sml-real (v)
   "Real.fromInt: the nearest double; integers beyond the double range become
 infinities."
@@ -1959,18 +1961,82 @@ follows the locale, ABCL the JVM), so it is always given explicitly.")
         (funcall (symbol-value sys-err) (sml-tuple message (sml-none-value)))
         (funcall (sml-initial-exception "Fail") message))))
 
-(defun sml-raise-io (function name message)
-  "Raise IO.Io {name = NAME, function = FUNCTION, cause = ...}."
+(defun sml-raise-io (function name message &optional closed)
+  "Raise IO.Io {name = NAME, function = FUNCTION, cause = ...}.  The cause is
+IO.ClosedStream when CLOSED, else OS.SysErr with MESSAGE."
   (sml-raise (funcall (sml-initial-exception "Io")
                       (make-sml-record
-                       (list (cons "cause" (sml-io-cause message))
+                       (list (cons "cause"
+                                   (let ((closed-stream
+                                           (and closed
+                                                (sml-basis-symbol "IO.ClosedStream" nil))))
+                                     (if closed-stream
+                                         (symbol-value closed-stream)
+                                         (sml-io-cause message))))
                              (cons "function" function)
                              (cons "name" name))))))
+
+(defun sml-native-pathname (path)
+  "The file SML calls PATH.  `*', `?', `[' and `~' in it are ordinary
+characters, not the wildcards and home directory of a Lisp namestring."
+  (if (stringp path) (uiop:parse-native-namestring path) path))
+
+(defun sml-stream-name (stream)
+  "The name of STREAM in an IO.Io exception."
+  (cond ((eq stream *standard-input*) "<stdin>")
+        ((eq stream *standard-output*) "<stdout>")
+        ((eq stream *error-output*) "<stderr>")
+        ((typep stream 'file-stream)
+         (or (ignore-errors (uiop:native-namestring (pathname stream))) "<file>"))
+        (t "<stream>")))
+
+(defmacro with-sml-stream-errors ((stream function) &body body)
+  "BODY, an operation of the Basis function FUNCTION on STREAM, with the
+host's stream errors raised as IO.Io."
+  `(handler-case (progn ,@body)
+     (stream-error (condition)
+       (sml-raise-io ,function (sml-stream-name ,stream)
+                     (remove #\Newline (princ-to-string condition))))))
+
+(defun sml-check-out-stream-open (stream function)
+  (unless (open-stream-p stream)
+    (sml-raise-io function (sml-stream-name stream) "closed stream" t)))
+
+(defmacro with-sml-input ((stream function eof) &body body)
+  "BODY, which reads STREAM for the Basis function FUNCTION.  A closed
+stream is at its end: the value is then that of EOF."
+  `(with-sml-stream-lock (,stream)
+     (if (open-stream-p ,stream)
+         (with-sml-stream-errors (,stream ,function) ,@body)
+         ,eof)))
+
+(defmacro with-sml-output ((stream function) &body body)
+  "BODY, which writes STREAM for the Basis function FUNCTION.  Raises IO.Io
+when STREAM is closed."
+  `(with-sml-stream-lock (,stream)
+     (sml-check-out-stream-open ,stream ,function)
+     (with-sml-stream-errors (,stream ,function) ,@body)))
+
+(defun sml-close-stream (stream function)
+  "Close STREAM; closing it again does nothing."
+  (with-sml-stream-lock (stream)
+    (when (open-stream-p stream)
+      (with-sml-stream-errors (stream function)
+        (close stream))))
+  (sml-unit))
+
+(defun sml-flush-stream (stream function)
+  "Flush STREAM; one that is closed has nothing left to write."
+  (with-sml-stream-lock (stream)
+    (when (open-stream-p stream)
+      (with-sml-stream-errors (stream function)
+        (finish-output stream))))
+  (sml-unit))
 
 (defun sml-open-file (function path &rest options)
   "OPEN PATH with OPTIONS for the Basis function FUNCTION, raising IO.Io
 when the file cannot be opened."
-  (or (handler-case (apply #'open path options)
+  (or (handler-case (apply #'open (sml-native-pathname path) options)
         (file-error (condition)
           (sml-raise-io function path (princ-to-string condition))))
       (sml-raise-io function path "No such file or directory")))
@@ -1994,22 +2060,16 @@ when the file cannot be opened."
                  :if-exists :append :if-does-not-exist :create))
 
 (defun sml-text-io-close-in (stream)
-  (let ((stream (sml-text-io-stream stream)))
-    (with-sml-stream-lock (stream)
-      (close stream)))
-  (sml-unit))
+  (sml-close-stream (sml-text-io-stream stream) "TextIO.closeIn"))
 
 (defun sml-text-io-close-out (stream)
-  (let ((stream (sml-text-io-stream stream)))
-    (with-sml-stream-lock (stream)
-      (close stream)))
-  (sml-unit))
+  (sml-close-stream (sml-text-io-stream stream) "TextIO.closeOut"))
 
-(defun sml-text-io-read-n (stream count)
+(defun sml-text-io-read-n (stream count &optional (function "TextIO.inputN"))
   (when (minusp count)
-    (error "TextIO.inputN called with a negative count: ~D" count))
+    (sml-raise-named-exception "Size"))
   (let ((input (sml-text-io-stream stream)))
-    (with-sml-stream-lock (input)
+    (with-sml-input (input function "")
       (with-output-to-string (output)
         (loop repeat count
               for char = (read-char input nil nil)
@@ -2017,11 +2077,11 @@ when the file cannot be opened."
               do (write-char char output))))))
 
 (defun sml-text-io-input (stream)
-  (sml-text-io-read-n stream 4096))
+  (sml-text-io-read-n stream 4096 "TextIO.input"))
 
 (defun sml-text-io-input1 (stream)
   (let ((char (let ((input (sml-text-io-stream stream)))
-                (with-sml-stream-lock (input)
+                (with-sml-input (input "TextIO.input1" nil)
                   (read-char input nil nil)))))
     (if char
         (sml-some-value char)
@@ -2032,7 +2092,7 @@ when the file cannot be opened."
 
 (defun sml-text-io-input-all (stream)
   (let ((input (sml-text-io-stream stream)))
-    (with-sml-stream-lock (input)
+    (with-sml-input (input "TextIO.inputAll" "")
       (with-output-to-string (output)
         (loop for char = (read-char input nil nil)
               while char
@@ -2042,7 +2102,7 @@ when the file cannot be opened."
   "TextIO.inputLine: the next line with its newline, which is supplied when
 the stream ends without one; NONE at the end of the stream."
   (let ((input (sml-text-io-stream stream)))
-    (with-sml-stream-lock (input)
+    (with-sml-input (input "TextIO.inputLine" (sml-none-value))
       (if (null (peek-char nil input nil nil))
           (sml-none-value)
           (sml-some-value
@@ -2053,7 +2113,7 @@ the stream ends without one; NONE at the end of the stream."
 
 (defun sml-text-io-lookahead (stream)
   (let ((char (let ((input (sml-text-io-stream stream)))
-                (with-sml-stream-lock (input)
+                (with-sml-input (input "TextIO.lookahead" nil)
                   (peek-char nil input nil nil)))))
     (if char
         (sml-some-value char)
@@ -2061,26 +2121,23 @@ the stream ends without one; NONE at the end of the stream."
 
 (defun sml-text-io-end-of-stream (stream)
   (let ((input (sml-text-io-stream stream)))
-    (with-sml-stream-lock (input)
+    (with-sml-input (input "TextIO.endOfStream" t)
       (null (peek-char nil input nil nil)))))
 
 (defun sml-text-io-output (tuple)
   (let ((output (sml-text-io-stream (sml-tuple-first tuple))))
-    (with-sml-stream-lock (output)
+    (with-sml-output (output "TextIO.output")
       (write-string (sml-tuple-second tuple) output)))
   (sml-unit))
 
 (defun sml-text-io-output1 (tuple)
   (let ((output (sml-text-io-stream (sml-tuple-first tuple))))
-    (with-sml-stream-lock (output)
+    (with-sml-output (output "TextIO.output1")
       (write-char (sml-tuple-second tuple) output)))
   (sml-unit))
 
 (defun sml-text-io-flush-out (stream)
-  (let ((output (sml-text-io-stream stream)))
-    (with-sml-stream-lock (output)
-      (finish-output output)))
-  (sml-unit))
+  (sml-flush-stream (sml-text-io-stream stream) "TextIO.flushOut"))
 
 ;;; BinIO.  An input stream is an SML-BIN-INSTREAM: CL has no PEEK-BYTE, so
 ;;; lookahead keeps the byte it read.  Output streams are octet streams.
@@ -2105,42 +2162,59 @@ the stream ends without one; NONE at the end of the stream."
                  :direction :output :element-type '(unsigned-byte 8)
                  :if-exists :append :if-does-not-exist :create))
 
-(defun sml-bin-io-read-byte (in)
+(defun sml-bin-io-next-byte (in function)
+  (let ((stream (sml-bin-instream-stream in)))
+    (when (open-stream-p stream)
+      (with-sml-stream-errors (stream function)
+        (read-byte stream nil nil)))))
+
+(defun sml-bin-io-read-byte (in function)
   "The next byte of IN, an SML-BIN-INSTREAM, or NIL at its end."
   (with-sml-stream-lock (in)
     (let ((pending (sml-bin-instream-pending in)))
       (if pending
           (progn (setf (sml-bin-instream-pending in) nil) pending)
-          (read-byte (sml-bin-instream-stream in) nil nil)))))
+          (sml-bin-io-next-byte in function)))))
 
-(defun sml-bin-io-peek-byte (in)
+(defun sml-bin-io-peek-byte (in function)
   (with-sml-stream-lock (in)
     (or (sml-bin-instream-pending in)
         (setf (sml-bin-instream-pending in)
-              (read-byte (sml-bin-instream-stream in) nil nil)))))
+              (sml-bin-io-next-byte in function)))))
 
-(defun sml-bin-io-read-n (in count)
+(defun sml-bin-io-close-in (in)
+  (with-sml-stream-lock (in)
+    (setf (sml-bin-instream-pending in) nil)
+    (sml-close-stream (sml-bin-instream-stream in) "BinIO.closeIn")))
+
+(defun sml-bin-io-read-n (in count &optional (function "BinIO.inputN"))
   "A Word8Vector.vector of the next COUNT bytes of IN, or of fewer at its
 end."
   (when (minusp count)
     (sml-raise-named-exception "Size"))
   (coerce (loop repeat count
-                for byte = (sml-bin-io-read-byte in)
+                for byte = (sml-bin-io-read-byte in function)
                 while byte
                 collect byte)
           'simple-vector))
 
 (defun sml-bin-io-input-all (in)
-  (coerce (loop for byte = (sml-bin-io-read-byte in)
+  (coerce (loop for byte = (sml-bin-io-read-byte in "BinIO.inputAll")
                 while byte
                 collect byte)
           'simple-vector))
 
 (defun sml-bin-io-output (tuple)
   (let ((out (sml-tuple-first tuple)))
-    (with-sml-stream-lock (out)
+    (with-sml-output (out "BinIO.output")
       (loop for byte across (sml-tuple-second tuple)
             do (write-byte (ldb (byte 8 0) byte) out)))
+    (sml-unit)))
+
+(defun sml-bin-io-output1 (tuple)
+  (let ((out (sml-tuple-first tuple)))
+    (with-sml-output (out "BinIO.output1")
+      (write-byte (ldb (byte 8 0) (sml-tuple-second tuple)) out))
     (sml-unit)))
 
 ;;; Time and Timer: times are integer nanoseconds.
@@ -2188,14 +2262,36 @@ internal real time."
      (file-error (condition)
        (sml-raise-sys-err (princ-to-string condition)))))
 
+(defun sml-directory-pathname (path)
+  "The directory SML calls PATH."
+  (if (stringp path)
+      ;; UIOP:ENSURE-DIRECTORY-PATHNAME would escape a `[' in the last arc.
+      (sml-native-pathname
+       (if (uiop:string-suffix-p path "/") path (concatenate 'string path "/")))
+      (uiop:ensure-directory-pathname path)))
+
+(defun sml-path-string (pathname)
+  "What SML calls the file or directory PATHNAME: no escapes, and no `/' at
+the end but the root's."
+  (let ((string (uiop:native-namestring pathname)))
+    (if (and (> (length string) 1) (uiop:string-suffix-p string "/"))
+        (subseq string 0 (1- (length string)))
+        string)))
+
+(defun sml-path-exists-p (path)
+  (and (or (probe-file (sml-native-pathname path))
+           (uiop:directory-exists-p (sml-directory-pathname path)))
+       t))
+
 (defun sml-os-file-sys-file-size (path)
   (with-sml-sys-err
-    (with-open-file (stream path :element-type '(unsigned-byte 8))
+    (with-open-file (stream (sml-native-pathname path)
+                            :element-type '(unsigned-byte 8))
       (file-length stream))))
 
 (defun sml-os-file-sys-mod-time (path)
   (with-sml-sys-err
-    (* (- (or (file-write-date path)
+    (* (- (or (file-write-date (sml-native-pathname path))
               (sml-raise-sys-err (format nil "~A: no modification time" path)))
           +unix-epoch-universal-time+)
        1000000000)))
@@ -2210,11 +2306,14 @@ internal real time."
 
 (defun sml-os-file-sys-get-dir (unit)
   (declare (ignore unit))
-  (namestring (truename *default-pathname-defaults*)))
+  (sml-path-string (truename *default-pathname-defaults*)))
 
 (defun sml-os-file-sys-ch-dir (path)
-  (setf *default-pathname-defaults*
-        (uiop:ensure-directory-pathname (truename path)))
+  (with-sml-sys-err
+    (let ((directory (sml-directory-pathname path)))
+      (unless (uiop:directory-exists-p directory)
+        (sml-raise-sys-err (format nil "~A: no such directory" path)))
+      (setf *default-pathname-defaults* (truename directory))))
   (sml-unit))
 
 ;;; Real, Math, command-line and file-system primitives used by the Basis.
@@ -2392,20 +2491,86 @@ Real.scan reads it."
   "Real.toString, which is Real.fmt (StringCvt.GEN NONE)."
   (sml-real-fmt :gen 12 x))
 
+(defun sml-double-significand (x)
+  "M and E with X = M * 2^E, for a finite positive double X: M has 53 bits,
+or fewer when X is subnormal (E is then -1074)."
+  (let* ((q (rational x))
+         (e (max -1074 (- (integer-length (numerator q))
+                          (integer-length (denominator q))
+                          53)))
+         (m (* q (expt 2 (- e)))))
+    ;; E is right to within one.
+    (cond ((>= m (ash 1 53)) (values (/ m 2) (1+ e)))
+          ((and (< m (ash 1 52)) (> e -1074)) (values (* m 2) (1- e)))
+          (t (values m e)))))
+
 (defun sml-real-next-after (tuple)
+  "Real.nextAfter; an infinity is its own neighbour."
   (let ((x (sml-tuple-first tuple))
         (y (sml-tuple-second tuple)))
     (cond ((or (sml-real-nan-p x) (sml-real-nan-p y)) (sml-nan))
-          ((= x y) y)
-          ((zerop x) (if (> y 0)
-                         least-positive-double-float
-                         (- least-positive-double-float)))
+          ((or (= x y) (sml-real-infinite-p x)) x)
+          ((zerop x) (float-sign y least-positive-double-float))
           (t
-           (let ((ulp (scale-float 1d0 (- (nth-value 1 (decode-float x)) 53))))
-             (with-sml-float-traps-masked
-               (if (eq (> y x) (plusp x))
-                   (+ x (* (signum x) ulp))
-                   (- x (* (signum x) ulp)))))))))
+           (multiple-value-bind (m e) (sml-double-significand (abs x))
+             (cond ((eq (> y x) (plusp x)) (incf m))
+                   ((and (= m (ash 1 52)) (> e -1074))
+                    ;; Below a power of two the doubles are twice as dense.
+                    (setf m (1- (* 2 m)) e (1- e)))
+                   (t (decf m)))
+             (cond ((zerop m) (float-sign x 0d0))
+                   ((>= (* m (expt 2 e)) (expt 2 1024)) (sml-real-infinity (minusp x)))
+                   (t (float-sign x (portable-rational-to-double (* m (expt 2 e)))))))))))
+
+(defun sml-real-rem (tuple)
+  "Real.rem, C's fmod: exact, with the sign of the first argument."
+  (let ((x (sml-tuple-first tuple))
+        (y (sml-tuple-second tuple)))
+    (cond ((or (sml-real-nan-p x) (sml-real-nan-p y)
+               (sml-real-infinite-p x) (zerop y))
+           (sml-nan))
+          ((or (sml-real-infinite-p y) (zerop x)) x)
+          (t (float-sign x (abs (coerce (rem (rational x) (rational y))
+                                        'double-float)))))))
+
+(defun sml-real-check-float (x)
+  (cond ((sml-real-nan-p x) (sml-raise-named-exception "Div"))
+        ((sml-real-infinite-p x) (sml-raise-named-exception "Overflow"))
+        (t x)))
+
+(defun sml-math-pow (tuple)
+  "Math.pow.  The special cases are those of the Basis Library, which are
+C's except that a 1 or ~1 to an infinite power is a NaN."
+  (let* ((x (sml-tuple-first tuple))
+         (y (sml-tuple-second tuple))
+         (odd (and (sml-real-finite-p y)
+                   (< (abs y) 9007199254740992d0) ; those beyond are even
+                   (multiple-value-bind (n fraction) (truncate y)
+                     (and (zerop fraction) (oddp n))))))
+    (flet ((signed (magnitude)
+             (if (and odd (minusp (float-sign x))) (- magnitude) magnitude)))
+      (cond ((and (not (sml-real-nan-p y)) (zerop y)) 1d0)
+            ((or (sml-real-nan-p x) (sml-real-nan-p y)) (sml-nan))
+            ((sml-real-infinite-p y)
+             (cond ((= (abs x) 1d0) (sml-nan))
+                   ((eq (> (abs x) 1d0) (plusp y)) (sml-real-infinity nil))
+                   (t 0d0)))
+            ((or (zerop x) (sml-real-infinite-p x))
+             (signed (if (eq (zerop x) (plusp y)) 0d0 (sml-real-infinity nil))))
+            ((and (minusp x) (not odd) (/= y (ffloor y))) (sml-nan))
+            (t (signed (with-sml-float-traps-masked (expt (abs x) y))))))))
+
+(defun sml-math-log10 (x)
+  "Math.log10, exact at the powers of ten."
+  (let ((result (sml-ln x)))
+    (if (sml-real-finite-p result)
+        (let* ((result (/ result (log 10d0)))
+               (n (round result)))
+          (if (and (<= -307 n 308)
+                   (= x (coerce (expt 10 n) 'double-float)))
+              (coerce n 'double-float)
+              result))
+        result)))
 
 (defun sml-math-guarded (function value)
   (with-sml-float-traps-masked
@@ -2423,41 +2588,60 @@ Real.scan reads it."
   (portable-command-line-arguments))
 
 (defun sml-os-file-sys-is-dir (path)
-  (and (uiop:directory-exists-p path) t))
+  "OS.FileSys.isDir raises SysErr when there is nothing at PATH."
+  (with-sml-sys-err
+    (cond ((uiop:directory-exists-p (sml-directory-pathname path)) t)
+          ((sml-path-exists-p path) nil)
+          (t (sml-raise-sys-err
+              (format nil "~A: no such file or directory" path))))))
 
 (defun sml-os-file-sys-is-link (path)
   "Is PATH a symbolic link?  Its truename then differs from that of its
 directory joined with its name."
   (with-sml-sys-err
-    (let* ((file (uiop:parse-native-namestring path))
-           (dir (truename (uiop:pathname-directory-pathname
-                           (merge-pathnames file (uiop:getcwd))))))
-      (if (uiop:directory-exists-p file)
-          (not (equal (truename (uiop:ensure-directory-pathname file))
-                      (merge-pathnames
-                       (make-pathname :directory
-                                      (list :relative (file-namestring file)))
-                       dir)))
-          (not (equal (truename file)
-                      (merge-pathnames (file-namestring file) dir)))))))
+    (let* ((path (string-right-trim "/" path))
+           (slash (position #\/ path :from-end t))
+           (name (if slash (subseq path (1+ slash)) path))
+           (directory (truename (if slash
+                                    (sml-directory-pathname (subseq path 0 (1+ slash)))
+                                    *default-pathname-defaults*))))
+      (and (not (member name '("" "." "..") :test #'string=))
+           (not (string= (sml-path-string (truename (sml-native-pathname path)))
+                         (concatenate 'string
+                                      (string-right-trim "/" (sml-path-string directory))
+                                      "/" name)))))))
 
 (defun sml-os-file-sys-list-dir (path)
   "The names of the entries of directory PATH (OS.FileSys.openDir)."
   (with-sml-sys-err
-    (let ((dir (uiop:ensure-directory-pathname path)))
+    (let ((dir (sml-directory-pathname path)))
       (unless (uiop:directory-exists-p dir)
-        (error "No such directory: ~A" path))
+        (sml-raise-sys-err (format nil "~A: no such directory" path)))
       (append (mapcar (lambda (p) (car (last (pathname-directory p))))
                       (uiop:subdirectories dir))
-              (mapcar (lambda (p) (file-namestring p))
+              (mapcar (lambda (p)
+                        (let ((string (uiop:native-namestring p)))
+                          (subseq string (1+ (position #\/ string :from-end t)))))
                       (uiop:directory-files dir))))))
 
 (defun sml-os-file-sys-mk-dir (path)
-  (ensure-directories-exist (uiop:ensure-directory-pathname path))
+  (with-sml-sys-err
+    (let ((dir (sml-directory-pathname path)))
+      (when (sml-path-exists-p path)
+        (sml-raise-sys-err (format nil "~A: file exists" path)))
+      (unless (uiop:directory-exists-p
+               (uiop:pathname-parent-directory-pathname
+                (merge-pathnames dir (truename *default-pathname-defaults*))))
+        (sml-raise-sys-err (format nil "~A: no such directory" path)))
+      (ensure-directories-exist dir)))
   (sml-unit))
 
 (defun sml-os-file-sys-rm-dir (path)
-  (uiop:delete-empty-directory (uiop:ensure-directory-pathname path))
+  (with-sml-sys-err
+    (let ((dir (sml-directory-pathname path)))
+      (unless (uiop:directory-exists-p dir)
+        (sml-raise-sys-err (format nil "~A: no such directory" path)))
+      (uiop:delete-empty-directory dir)))
   (sml-unit))
 
 (defun sml-os-process-terminate (status)
@@ -2704,29 +2888,30 @@ name, for `use{b = NAME}'.")
                     ("BinIO.openIn" . ,#'sml-bin-io-open-in)
                     ("BinIO.openOut" . ,#'sml-bin-io-open-out)
                     ("BinIO.openAppend" . ,#'sml-bin-io-open-append)
-                    ("BinIO.closeIn" . ,(lambda (in)
-                                          (close (sml-bin-instream-stream in))
-                                          (sml-unit)))
-                    ("BinIO.closeOut" . ,(lambda (out) (close out) (sml-unit)))
-                    ("BinIO.input" . ,(lambda (in) (sml-bin-io-read-n in 4096)))
+                    ("BinIO.closeIn" . ,#'sml-bin-io-close-in)
+                    ("BinIO.closeOut" . ,(lambda (out)
+                                           (sml-close-stream out "BinIO.closeOut")))
+                    ("BinIO.input" . ,(lambda (in)
+                                        (sml-bin-io-read-n in 4096 "BinIO.input")))
                     ("BinIO.input1" . ,(lambda (in)
-                                         (let ((byte (sml-bin-io-read-byte in)))
+                                         (let ((byte (sml-bin-io-read-byte in "BinIO.input1")))
                                            (if byte (sml-some-value byte) (sml-none-value)))))
                     ("BinIO.inputN" . ,(lambda (tuple)
                                          (sml-bin-io-read-n (sml-tuple-first tuple)
                                                             (sml-tuple-second tuple))))
                     ("BinIO.inputAll" . ,#'sml-bin-io-input-all)
                     ("BinIO.lookahead" . ,(lambda (in)
-                                            (let ((byte (sml-bin-io-peek-byte in)))
+                                            (let ((byte (sml-bin-io-peek-byte
+                                                         in "BinIO.lookahead")))
                                               (if byte (sml-some-value byte) (sml-none-value)))))
-                    ("BinIO.endOfStream" . ,(lambda (in) (null (sml-bin-io-peek-byte in))))
+                    ("BinIO.endOfStream" . ,(lambda (in)
+                                              (null (sml-bin-io-peek-byte
+                                                     in "BinIO.endOfStream"))))
                     ("BinIO.output" . ,#'sml-bin-io-output)
-                    ("BinIO.output1" . ,(lambda (tuple)
-                                          (write-byte (ldb (byte 8 0) (sml-tuple-second tuple))
-                                                      (sml-tuple-first tuple))
-                                          (sml-unit)))
-                    ("BinIO.flushOut" . ,(lambda (out) (finish-output out) (sml-unit)))
-	                    ("TextIO.endOfStream" . ,#'sml-text-io-end-of-stream)
+                    ("BinIO.output1" . ,#'sml-bin-io-output1)
+                    ("BinIO.flushOut" . ,(lambda (out)
+                                           (sml-flush-stream out "BinIO.flushOut")))
+                    ("TextIO.endOfStream" . ,#'sml-text-io-end-of-stream)
 	                    ("TextIO.output" . ,#'sml-text-io-output)
                     ("TextIO.output1" . ,#'sml-text-io-output1)
                     ("TextIO.flushOut" . ,#'sml-text-io-flush-out)
@@ -2751,15 +2936,8 @@ name, for `use{b = NAME}'.")
                     ("Math.sinh" . ,(lambda (v) (sml-math-guarded #'sinh v)))
                     ("Math.cosh" . ,(lambda (v) (sml-math-guarded #'cosh v)))
                     ("Math.tanh" . ,(lambda (v) (sml-math-guarded #'tanh v)))
-                    ("Math.log10" . ,(lambda (v)
-                                       (sml-math-guarded (lambda (x) (log x 10d0)) v)))
-                    ("Math.pow" . ,(lambda (tuple)
-                                     (with-sml-float-traps-masked
-                                       (let ((result (expt (sml-tuple-first tuple)
-                                                           (sml-tuple-second tuple))))
-                                         (if (complexp result)
-                                             (sml-nan)
-                                             (coerce result 'double-float))))))
+                    ("Math.log10" . ,#'sml-math-log10)
+                    ("Math.pow" . ,#'sml-math-pow)
                     ("Real.fromInt" . ,#'sml-real)
                     ("Real.==" . ,(lambda (tuple)
                                     (with-sml-float-traps-masked
@@ -2779,9 +2957,7 @@ name, for `use{b = NAME}'.")
                     ("Real.realCeil" . ,(lambda (x) (if (sml-real-finite-p x) (fceiling x) x)))
                     ("Real.realTrunc" . ,(lambda (x) (if (sml-real-finite-p x) (ftruncate x) x)))
                     ("Real.realRound" . ,(lambda (x) (if (sml-real-finite-p x) (fround x) x)))
-                    ("Real.rem" . ,(lambda (tuple)
-                                     (with-sml-float-traps-masked
-                                       (rem (sml-tuple-first tuple) (sml-tuple-second tuple)))))
+                    ("Real.rem" . ,#'sml-real-rem)
                     ("Real.copySign" . ,(lambda (tuple)
                                           (float-sign (sml-tuple-second tuple)
                                                       (abs (sml-tuple-first tuple)))))
@@ -2792,7 +2968,7 @@ name, for `use{b = NAME}'.")
                                           (and (sml-real-finite-p x)
                                                (>= (abs x)
                                                    least-positive-normalized-double-float))))
-                    ("Real.checkFloat" . ,#'identity)
+                    ("Real.checkFloat" . ,#'sml-real-check-float)
                     ("Real.nextAfter" . ,#'sml-real-next-after)
                     ("Real.maxFinite" . ,(sml-constant-primitive most-positive-double-float))
                     ("Real.minPos" . ,(sml-constant-primitive least-positive-double-float))
@@ -2815,8 +2991,8 @@ name, for `use{b = NAME}'.")
                     ("OS.FileSys.listDir" . ,#'sml-os-file-sys-list-dir)
                     ("OS.FileSys.isLink" . ,#'sml-os-file-sys-is-link)
                     ("OS.FileSys.setTime" . ,(lambda (arguments)
-                                              (with-sml-sys-err
-                                                (error "setTime is not supported: ~A"
+                                              (sml-raise-sys-err
+                                               (format nil "~A: setTime is not supported"
                                                        (sml-tuple-first arguments)))))
                     ("OS.FileSys.mkDir" . ,#'sml-os-file-sys-mk-dir)
                     ("OS.FileSys.rmDir" . ,#'sml-os-file-sys-rm-dir)
@@ -2825,26 +3001,26 @@ name, for `use{b = NAME}'.")
                     ("OS.Process.system" . ,#'sml-os-process-system)
                     ("OS.FileSys.fullPath" . ,(lambda (path)
                                                 (with-sml-sys-err
-                                                  (namestring (truename path)))))
+                                                  (sml-path-string
+                                                   (truename (sml-native-pathname path))))))
                     ("OS.FileSys.modTime" . ,#'sml-os-file-sys-mod-time)
                     ("OS.FileSys.fileSize" . ,#'sml-os-file-sys-file-size)
                     ("OS.FileSys.remove" . ,(lambda (path)
                                               (with-sml-sys-err
-                                                (or (probe-file path)
+                                                (or (probe-file (sml-native-pathname path))
                                                     (sml-raise-sys-err
                                                      (format nil "~A: no such file" path)))
-                                                (delete-file path))
+                                                (delete-file (sml-native-pathname path)))
                                               (sml-unit)))
                     ("OS.FileSys.rename" . ,(lambda (record)
                                               (with-sml-sys-err
                                                 (uiop:rename-file-overwriting-target
-                                                 (sml-record-select record "old")
-                                                 (sml-record-select record "new")))
+                                                 (sml-native-pathname
+                                                  (sml-record-select record "old"))
+                                                 (sml-native-pathname
+                                                  (sml-record-select record "new"))))
                                               (sml-unit)))
-                    ("OS.FileSys.exists" . ,(lambda (path)
-                                              (and (or (probe-file path)
-                                                       (uiop:directory-exists-p path))
-                                                   t)))
+                    ("OS.FileSys.exists" . ,#'sml-path-exists-p)
                     ("OS.FileSys.tmpName" . ,#'sml-os-file-sys-tmp-name)
                     ("Time.now" . ,#'sml-time-now)
                     ("Date.localOffset" . ,(lambda (seconds) (values (sml-local-zone seconds))))

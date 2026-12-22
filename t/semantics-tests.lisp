@@ -1100,3 +1100,110 @@ val _ = print (String.concatWith \" \" [Real.toString (real (id 3)),
   Word32.toString (Word32.- (id 0w0, 0w1)), Word32.toString (Word32.* (id 0wxFFFFFFFF, 0wxFFFFFFFF)),
   Word8.toString (Word8.+ (id 0wxFF, 0wxFF)), Word.toString (Word.- (id 0w0, 0w1)),
   Bool.toString (nan > 1.0), Bool.toString (id 1.0 < nan), Bool.toString (id 1.0 < id (1.0 / 0.0))] ^ \"\\n\")"))))
+
+(test basis-edge-cases
+  ;; Values the Basis Library prescribes at the edges.
+  (is (string= (lines "Subscript 2 abc NONE true NONE SOME: NONE 1.0 2.0 Domain")
+               (run-sml "fun t f = (f () handle Subscript => \"Subscript\" | Domain => \"Domain\")
+val nan = 0.0 / 0.0
+fun opt f NONE = \"NONE\" | opt f (SOME x) = f x
+val _ = print (String.concatWith \" \" [
+  t (fn () => Substring.string (Substring.slice (Substring.full \"abc\", ~1, NONE))),
+  Int.toString (Substring.size (#1 (Substring.position \"cd\" (Substring.full \"abcd\")))),
+  Substring.string (#1 (Substring.position \"x\" (Substring.full \"abc\"))),
+  opt Bool.toString (Bool.fromString \"\\001true\"), opt Bool.toString (Bool.fromString \" \\ttrue\"),
+  opt (fn s => s) (String.fromString \"\\\\q\"), opt (fn s => \"SOME:\" ^ s) (String.fromString \"\"),
+  opt (fn s => s) (String.fromString \"\\\\ a\"),
+  Real.toString (Real.min (nan, 1.0)), Real.toString (Real.max (2.0, nan)),
+  t (fn () => Int.toString (Real.sign nan))] ^ \"\\n\")"))))
+
+(test math-edge-cases
+  (is (string= (lines "1.0 ~8.0 nan nan ~inf ~0.0 inf nan"
+                      "~inf ~inf nan true true"
+                      "nan 2.0 nan 1.0 ~1.5"
+                      "inf true true 0.0 0.1E~322 0.0"
+                      "Overflow Div 1.0")
+               (run-sml "fun id x = x
+val inf = id 1.0 / 0.0  val nan = inf - inf
+val r = Real.toString
+fun line l = print (String.concatWith \" \" l ^ \"\\n\")
+fun pow x y = r (Math.pow (x, y))
+val _ = line [pow 0.0 0.0, pow ~2.0 3.0, pow ~2.0 0.5, pow 1.0 inf, pow ~0.0 ~3.0,
+              pow (~inf) ~3.0, pow 0.0 ~2.5, pow nan 1.0]
+val _ = line [r (Math.ln 0.0), r (Math.ln ~0.0), r (Math.log10 ~1.0),
+              Bool.toString (Real.== (Math.log10 1000.0, 3.0)),
+              Bool.toString (Real.== (Math.log10 1E~5, ~5.0))]
+val _ = line [r (Real.rem (inf, 2.0)), r (Real.rem (2.0, inf)), r (Real.rem (2.0, 0.0)),
+              r (Real.rem (1E300, 7.0)), r (Real.rem (~7.5, 2.0))]
+val _ = line [r (Real.nextAfter (inf, 0.0)),
+              Bool.toString (Real.== (Real.nextAfter (1.0, 0.0), 1.0 - Math.pow (2.0, ~53.0))),
+              Bool.toString (Real.== (Real.nextAfter (1.0, 2.0), 1.0 + Math.pow (2.0, ~52.0))),
+              r (Real.nextAfter (Real.minPos, 0.0)),
+              Real.fmt StringCvt.EXACT (Real.nextAfter (Real.minPos, 1.0)),
+              r (Real.nextAfter (0.0, 0.0))]
+fun check x = r (Real.checkFloat x) handle Overflow => \"Overflow\" | Div => \"Div\"
+val _ = line [check inf, check nan, check 1.0]"))))
+
+(test closed-and-failing-streams
+  (is (string= (lines "TextIO.output true TextIO.output1 ok ok" "one [] NONE true NONE"
+                      "TextIO.openIn TextIO.openOut TextIO.inputAll Size"
+                      "BinIO.output1 255 0 true")
+               (run-sml "fun io f = (f (); \"ok\") handle IO.Io {function, ...} => function | Size => \"Size\"
+fun line l = print (String.concatWith \" \" l ^ \"\\n\")
+val f = OS.FileSys.tmpName ()
+val out = TextIO.openOut f
+val _ = (TextIO.output (out, \"one\"); TextIO.closeOut out)
+val closed = (TextIO.output (out, \"x\"); false)
+             handle IO.Io {cause = IO.ClosedStream, ...} => true
+val _ = line [io (fn () => TextIO.output (out, \"x\")), Bool.toString closed,
+              io (fn () => TextIO.output1 (out, #\"x\")),
+              io (fn () => TextIO.closeOut out), io (fn () => TextIO.flushOut out)]
+val i = TextIO.openIn f
+val s = TextIO.inputAll i
+val _ = (TextIO.closeIn i; TextIO.closeIn i)
+val _ = line [s, \"[\" ^ TextIO.inputAll i ^ \"]\", getOpt (TextIO.inputLine i, \"NONE\"),
+              Bool.toString (TextIO.endOfStream i),
+              case TextIO.input1 i of NONE => \"NONE\" | SOME _ => \"SOME\"]
+val b = BinIO.openOut f
+val _ = (BinIO.output1 (b, 0wxFF); BinIO.closeOut b)
+val i = TextIO.openIn f
+val _ = line [io (fn () => ignore (TextIO.openIn \"/nonexistent/x\")),
+              io (fn () => ignore (TextIO.openOut \"/nonexistent/x\")),
+              io (fn () => ignore (TextIO.inputAll i)),
+              io (fn () => ignore (TextIO.inputN (i, ~1)))]
+val _ = TextIO.closeIn i
+val i = BinIO.openIn f
+val byte = Word8.toInt (valOf (BinIO.lookahead i))
+val _ = BinIO.closeIn i
+val _ = line [io (fn () => BinIO.output1 (b, 0w1)), Int.toString byte,
+              Int.toString (Word8Vector.length (BinIO.inputAll i)),
+              Bool.toString (BinIO.endOfStream i)]
+val _ = OS.FileSys.remove f"))))
+
+(test file-system-errors-and-names
+  (is (string= (lines "SysErr SysErr SysErr SysErr SysErr SysErr SysErr SysErr"
+                      "a[1].txt,b*,c.d,sub[1]" "true sub[1] false false")
+               (run-sml "fun t f = (f (); \"ok\") handle OS.SysErr _ => \"SysErr\"
+fun line l = print (String.concatWith \" \" l ^ \"\\n\")
+structure F = OS.FileSys
+val d = F.tmpName ()
+val _ = (F.remove d; F.mkDir d)
+fun at n = OS.Path.joinDirFile {dir = d, file = n}
+val _ = line [t (fn () => F.mkDir d), t (fn () => F.mkDir (d ^ \"/x/y\")), t (fn () => F.rmDir (at \"x\")),
+              t (fn () => F.chDir (at \"x\")), t (fn () => ignore (F.isDir (at \"x\"))),
+              t (fn () => ignore (F.openDir (at \"x\"))), t (fn () => F.setTime (d, NONE)),
+              t (fn () => F.remove (at \"x\"))]
+(* names that mean something else in a Lisp pathname *)
+val files = [\"a[1].txt\", \"b*\", \"c.d\"]
+val _ = app (fn n => TextIO.closeOut (TextIO.openOut (at n))) files
+val _ = F.mkDir (at \"sub[1]\")
+fun entries s = case F.readDir s of NONE => [] | SOME n => n :: entries s
+fun insert (x, []) = [x] | insert (x : string, y :: ys) = if x < y then x :: y :: ys else y :: insert (x, ys)
+val _ = line [String.concatWith \",\" (foldl insert [] (entries (F.openDir d)))]
+val old = F.getDir ()
+val _ = F.chDir (at \"sub[1]\")
+val here = OS.Path.file (F.getDir ())
+val _ = F.chDir old
+val _ = line [Bool.toString (F.fullPath (at \"b*\") = F.fullPath d ^ \"/b*\"), here,
+              Bool.toString (F.isLink (at \"sub[1]\")), Bool.toString (F.isLink (at \"a[1].txt\"))]
+val _ = (app (F.remove o at) files; F.rmDir (at \"sub[1]\"); F.rmDir d)"))))

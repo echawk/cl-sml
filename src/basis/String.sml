@@ -107,9 +107,15 @@ struct
 
   fun scan getc src =
       scan' [] getc src >>= (fn(cs, src') =>
-      scanOptGap getc src' >>= (fn src'' =>
-        SOME(implode(List.rev cs), src'')
-      ))
+        case (scanOptGap' getc src', cs) of
+          (SOME src'', _) => SOME(implode(List.rev cs), src'')
+        | (NONE, nil)     =>
+          (* cl-sml: nothing converted, though there is something *)
+          (case getc src' of
+             NONE   => SOME("", src')
+           | SOME _ => NONE)
+        | (NONE, _)       => SOME(implode(List.rev cs), src')
+      )
   and scan' cs getc src =
       case Char.scan getc src of
         SOME(c, src') => scan' (c::cs) getc src'

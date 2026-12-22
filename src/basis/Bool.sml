@@ -16,7 +16,7 @@ struct
   val ord             = use{b = "Char.ord"} : char -> int
   val chr             = use{b = "Char.chr"} : int -> char
 
-  fun Char_isSpace c  = (#"\t" <= c andalso c <= #"\r") orelse c <= #" "
+  fun Char_isSpace c  = (#"\t" <= c andalso c <= #"\r") orelse c = #" "
   fun Char_isUpper c  = #"A" <= c andalso c <= #"Z"
   fun Char_toLower c  = if Char_isUpper c then chr(ord c + 32) else c
 

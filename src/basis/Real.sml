@@ -85,9 +85,11 @@ struct
   val copySign                = use{b = "Real.copySign"}   : real * real -> real
   val nextAfter               = use{b = "Real.nextAfter"}  : real * real -> real
 
-  fun min(x, y)               = if x < y then x else y
-  fun max(x, y)               = if x > y then x else y
-  fun sign x                  = if ==(x, 0.0) then 0 else
+  (* a NaN is not less or greater than anything: the other operand *)
+  fun min(x, y)               = if x < y orelse isNan y then x else y
+  fun max(x, y)               = if x > y orelse isNan y then x else y
+  fun sign x                  = if isNan x then raise Domain else
+                                if ==(x, 0.0) then 0 else
                                 if x > 0.0 then 1 else ~1
   fun sameSign(x, y)          = signBit x = signBit y
   fun unordered(x, y)         = isNan x orelse isNan y

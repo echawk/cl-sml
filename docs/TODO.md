@@ -103,6 +103,14 @@
 - [x] Keep one checker session per SML package.
 - [ ] Complete the Basis features required by HaMLet, especially TextIO input,
   files, OS paths, command-line handling, arrays, and vectors.
+  - Checked against the Basis Library's text at the edges, 2026-12-22
+    (tests `basis-edge-cases`, `math-edge-cases`,
+    `closed-and-failing-streams`, `file-system-errors-and-names`).
+    Known gaps in required structures: `TextIO.StreamIO` and
+    `BinIO.StreamIO` have no operations (so no `getInstream`,
+    `scanStream`, ...); `Real.toDecimal`/`fromDecimal`, `IEEEReal`'s
+    decimal approximations and rounding modes; `OS.FileSys.setTime`
+    raises `SysErr` and `access` ignores the modes.
 - [x] Emit inspectable Common Lisp from expressions, declarations, and files.
 - [x] Show the Lisp generated for a binding after it was compiled
   (`sml-lisp-source`, `show-sml-lisp`; REPL `:lisp`), for a phrase without
