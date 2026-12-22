@@ -190,6 +190,13 @@
       (when (probe-file pathname)
         (delete-file pathname)))))
 
+(test artifact-names-differ-between-processes-of-one-image
+  ;; Two processes started from a saved image have the same gensym counter.
+  (flet ((name ()
+           (let ((*gensym-counter* 7))
+             (namestring (cl-sml::temporary-sml-artifact-pathname)))))
+    (is (string/= (name) (name)))))
+
 (test runtime-os-file-sys-current-directory-primitives
   (let ((original *default-pathname-defaults*)
         (get-dir (cl-sml::sml-basis-primitive "OS.FileSys.getDir"))

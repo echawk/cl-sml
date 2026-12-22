@@ -324,17 +324,16 @@ depends on FORM and the source location."
       (write-sml-lisp-artifact form target-package pathname stream declarations))
     (values (truename output-pathname) target-package)))
 
-(defvar *sml-artifact-random-state* (make-random-state t))
-
 (defun temporary-sml-artifact-pathname ()
   "A fresh pathname for an emitted artifact.  Gensym counters restart in
-every image, so the name also carries a random component."
+every image, so the name also carries a random component, from a random
+state seeded now: one saved in an image would give two processes started
+from it the same names."
   (loop for pathname = (merge-pathnames
                         (make-pathname
                          :name (format nil "~(~A~)-~36R"
                                        (symbol-name (gensym "cl-sml-load-"))
-                                       (random (expt 36 6)
-                                               *sml-artifact-random-state*))
+                                       (random (expt 36 8) (make-random-state t)))
                          :type "lisp")
                         (uiop:temporary-directory))
         unless (probe-file pathname)
