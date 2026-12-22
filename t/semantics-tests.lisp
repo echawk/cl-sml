@@ -1304,3 +1304,20 @@ val k = once 10
 val _ = print (String.concatWith \" \" [show (scale a 2.0), Int.toString (k 1), Int.toString (once 10 1),
   Int.toString (first (5, \"\") (3, 4)), !log ^ \"[2]\" ^ pair (\"a\", \"b\") (), swap (\"a\", \"b\") (\"\", \"\"),
   Int.toString (fact 5), Int.toString (foldl (fn (x, y) => first (x, ()) (y, 0)) 0 [3, 4])] ^ \"\\n\")"))))
+
+(test loop-records-passed-on
+  ;; A loop's tuple that a tail call passes on unchanged keeps its fields.
+  (is (string= (lines "2 3 4 | 2 3 4" "1,3 | 1,3 | a,bc" "10 23")
+               (run-sml "structure V = VectorSlice structure A = ArraySlice
+val i2s = Int.toString
+val v = V.full (Vector.fromList [1, 2, 3, 4]) val a = A.full (Array.fromList [1, 2, 3, 4])
+fun show f s = String.concatWith \" \" (rev (f (fn (x, l) => i2s x :: l) [] s))
+val _ = print (show V.foldl (V.subslice (v, 1, NONE)) ^ \" | \" ^ show A.foldl (A.subslice (a, 1, NONE)) ^ \"\\n\")
+fun item length NONE = \"NONE\" | item length (SOME (x, rest)) = i2s x ^ \",\" ^ i2s (length rest)
+val _ = print (item V.length (V.getItem v) ^ \" | \" ^ item A.length (A.getItem a) ^ \" | \"
+  ^ (case CharVectorSlice.getItem (CharVectorSlice.full \"abc\") of
+       SOME (c, r) => str c ^ \",\" ^ CharVectorSlice.vector r | NONE => \"NONE\") ^ \"\\n\")
+fun clip (r as (lo, hi), n, NONE) = clip (r, n, SOME (hi - lo))
+  | clip (r as (lo, hi), n, SOME m) = if m > 5 then clip ((lo + 1, hi), n + 1, SOME (m - 1)) else lo + hi + n
+fun get (p : int * int, 0, acc) = acc + #1 p | get (p, n, acc) = get (p, n - 1, acc + #2 p)
+val _ = print (i2s (clip ((1, 7), 0, NONE)) ^ \" \" ^ i2s (get ((3, 5), 4, 0)) ^ \"\\n\")"))))

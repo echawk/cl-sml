@@ -3218,11 +3218,16 @@ takes apart replaced by a variable per field."
                       (new-variables (append (subseq variables 0 index) fields
                                              (nthcdr (1+ index) variables))))
                  (labels ((field-terms (term)
-                            (if (member (ir-kind term) '(:tuple :record))
-                                (mapcar #'rw (ir-aggregate-fields term))
-                                (loop for field-type in field-types
-                                      for k from 1
-                                      collect (ir :select field-type k (rw term)))))
+                            (cond ((member (ir-kind term) '(:tuple :record))
+                                   (mapcar #'rw (ir-aggregate-fields term)))
+                                  ;; passed on as it is
+                                  ((and (eq (ir-kind term) :var) (eq (third term) variable))
+                                   (loop for field-type in field-types
+                                         for field in fields
+                                         collect (ir :var field-type field)))
+                                  (t (loop for field-type in field-types
+                                           for k from 1
+                                           collect (ir :select field-type k (rw term))))))
                           (splice (terms term)
                             (append (subseq terms 0 index) (field-terms term)
                                     (nthcdr (1+ index) terms)))
