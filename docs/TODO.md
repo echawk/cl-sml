@@ -111,9 +111,9 @@
     `TextIO.StreamIO` and `BinIO.StreamIO` are in `src/streams.lisp`.
     Known gaps in required structures: `TextPrimIO` and `BinPrimIO`, and
     what `StreamIO` needs them for (readers, writers and file positions
-    of their own); `Real.toDecimal`/`fromDecimal`, `IEEEReal`'s
-    decimal approximations and rounding modes; `OS.FileSys.setTime`
-    raises `SysErr` and `access` ignores the modes.
+    of their own); `IEEEReal.setRoundingMode` has only `TO_NEAREST`
+    outside SBCL; `OS.FileSys.setTime` raises `SysErr` and `access`
+    ignores the modes.
 - [x] Emit inspectable Common Lisp from expressions, declarations, and files.
 - [x] Show the Lisp generated for a binding after it was compiled
   (`sml-lisp-source`, `show-sml-lisp`; REPL `:lisp`), for a phrase without

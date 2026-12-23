@@ -151,10 +151,39 @@ thread, in the dynamic extent of the code running?")
 ;;; SML reals are IEEE doubles whose operations never trap: overflow gives an
 ;;; infinity, invalid operations a NaN.  SBCL and ECL trap by default; ABCL
 ;;; only signals overflow and underflow from its transcendental functions.
+(defvar *sml-rounding-mode* 0
+  "The rounding mode of SML's real arithmetic, by its number in
+IEEEReal.rounding_mode: 0 to nearest, 1 down, 2 up, 3 to zero.")
+
+#+sbcl
+(defun set-host-rounding-mode (mode)
+  (sb-int:set-floating-point-modes
+   :rounding-mode (aref #(:nearest :negative-infinity :positive-infinity :zero) mode)))
+
+(defun portable-set-rounding-mode (mode)
+  "Set *SML-ROUNDING-MODE*; false when the host has only rounding to nearest.
+The host's own mode is changed while SML runs (with the float traps masked)
+and put back after, as Lisp's compiler and printer rely on it."
+  #+sbcl (progn (setf *sml-rounding-mode* mode)
+                (when *sml-float-traps-masked* (set-host-rounding-mode mode))
+                t)
+  #-sbcl (eql mode 0))
+
+#+sbcl
+(defmacro with-sml-rounding-mode (&body body)
+  "BODY, run with the float traps just masked."
+  (let ((outermost (gensym "OUTERMOST")))
+    `(let ((,outermost (not *sml-float-traps-masked*))
+           (*sml-float-traps-masked* t))
+       (when (and ,outermost (/= *sml-rounding-mode* 0))
+         (set-host-rounding-mode *sml-rounding-mode*))
+       (unwind-protect (progn ,@body)
+         (when (and ,outermost (/= *sml-rounding-mode* 0))
+           (set-host-rounding-mode 0))))))
+
 (defmacro with-portable-float-traps-masked (&body body)
   #+sbcl `(sb-int:with-float-traps-masked (:invalid :divide-by-zero :overflow :inexact)
-            (let ((*sml-float-traps-masked* t))
-              ,@body))
+            (with-sml-rounding-mode ,@body))
   #+ecl (let ((traps (gensym "TRAPS")))
           `(let ((,traps (ext:trap-fpe 'last nil)))
              (unwind-protect
@@ -275,6 +304,18 @@ that is not known."
             (sb-sys:sap-int (sb-vm::current-thread-offset-sap
                              sb-vm::thread-control-stack-start-slot)))
   #-sbcl nil)
+
+(declaim (inline portable-round))
+(defun portable-round (x)
+  "The integer nearest to the finite real X, ties to even, in each mode of
+*SML-ROUNDING-MODE* (SBCL's ROUND of a float goes by the host's)."
+  (values (if (eql *sml-rounding-mode* 0) (round x) (round (rational x)))))
+
+(defun portable-fround (x)
+  "PORTABLE-ROUND's integer as a double."
+  (cond ((eql *sml-rounding-mode* 0) (values (fround x)))
+        ((>= (abs x) (scale-float 1d0 52)) x)
+        (t (coerce (portable-round x) 'double-float))))
 
 (defun portable-rational-to-double (q)
   "The double nearest to the rational Q, ties to even, or NIL when Q is

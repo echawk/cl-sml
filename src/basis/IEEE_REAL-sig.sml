@@ -21,7 +21,6 @@ sig
     | TO_NEGINF
     | TO_POSINF
     | TO_ZERO
-(*
   val setRoundingMode : rounding_mode -> unit
   val getRoundingMode : unit -> rounding_mode
   type decimal_approx = {
@@ -33,5 +32,4 @@ sig
   val toString : decimal_approx -> string
   val scan : (char, 'a) StringCvt.reader -> (decimal_approx, 'a) StringCvt.reader
   val fromString : string -> decimal_approx option
-*)
 end;

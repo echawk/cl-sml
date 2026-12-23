@@ -77,8 +77,6 @@ sig
   val fromLargeInt : LargeInt.int -> real
   val toLarge : real -> LargeReal.real
   val fromLarge : IEEEReal.rounding_mode -> LargeReal.real -> real
-(*
   val toDecimal : real -> IEEEReal.decimal_approx
   val fromDecimal : IEEEReal.decimal_approx -> real option
-*)
 end;

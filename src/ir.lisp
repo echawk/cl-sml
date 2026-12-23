@@ -2408,7 +2408,7 @@ not a real array (SML-ARRAY-SUB)."
           ((string= name "Real.fromInt") `(sml-real-from-int ,@args))
           ((member name '("Real.floor" "Real.ceil" "Real.trunc" "Real.round") :test #'string=)
            `(sml-real-to-int ,(cdr (assoc name '(("Real.floor" . floor) ("Real.ceil" . ceiling)
-                                                 ("Real.trunc" . truncate) ("Real.round" . round))
+                                                 ("Real.trunc" . truncate) ("Real.round" . portable-round))
                                           :test #'string=))
                              ,@args))
           ((member name '("Math.sqrt" "Math.sin" "Math.cos" "Math.tan" "Math.atan" "Math.exp")

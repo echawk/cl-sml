@@ -45,10 +45,6 @@ struct
 
   val toLargeInt              = use{b = "Real.toLargeInt"} : IEEEReal.rounding_mode -> real -> LargeInt.int
   val fromLargeInt            = use{b = "Real.fromInt"} : LargeInt.int -> real
-(*
-  val toDecimal : real -> IEEEReal.decimal_approx
-  val fromDecimal : IEEEReal.decimal_approx -> real
-*)
 
   val abs                     = abs : real -> real
   val op~                     = op~ : real -> real
@@ -121,101 +117,40 @@ struct
     | fmt (StringCvt.GEN (SOME n)) = if Int.<(n, 1) then raise Size else fmt'(2, n)
     | fmt StringCvt.EXACT          = fmt'(3, 0)
 
-  fun value c = fromInt(Int.-(Char.ord c, Char.ord #"0"))
+  (* cl-sml: conversion is exact, by integer arithmetic: to the shortest
+   * digits that read back as the number, and from any digits to the
+   * nearest number. *)
+  val toDigits                = use{b = "Real.toDigits"} : real -> int list * int
+  val fromDigits              = use{b = "Real.fromDigits"} : int list * int -> real
 
-  infix >>=
-  fun NONE     >>= f = NONE
-    | (SOME x) >>= f = f x
-
-  fun scanSign getc src =
-      case getc src of
-        SOME(#"-", src') => SOME(~1.0, src')
-      | SOME(#"~", src') => SOME(~1.0, src')
-      | SOME(#"+", src') => SOME(1.0, src')
-      | _                => SOME(1.0, src)
-
-  fun scanTextual ss getc src =
-      if Substring.size ss = 0 then SOME src else
-      getc src >>= (fn(c, src') =>
-        if Char.toLower c = Substring.sub(ss, 0)
-        then scanTextual (Substring.triml 1 ss) getc src'
-        else NONE
-      )
-
-  (* cl-sml: the mantissa and exponent are collected as digits and
-   * converted exactly, rather than accumulated in reals (which rounds at
-   * each step, so that "0.3" did not read as 0.3). *)
-  val fromDecimal' = use{b = "Real.fromDecimalString"} : string -> real
-
-  fun scanDigits getc src =
+  fun toDecimal x             =
       let
-        fun loop(cs, src) =
-            case getc src of
-              SOME(c, src') =>
-                if Char.isDigit c then loop(c::cs, src') else (cs, src)
-            | NONE => (cs, src)
-        val (cs, src') = loop(nil, src)
+        val class = class x
+        val (digits, exp) = case class of
+                              IEEE.NORMAL    => toDigits(abs x)
+                            | IEEE.SUBNORMAL => toDigits(abs x)
+                            | _              => (nil, 0)
       in
-        (String.implode(List.rev cs), src')
+        (* The sign of a NaN differs between processors, so it is left out. *)
+        {class = class, sign = if isNan x then false else signBit x, digits = digits, exp = exp}
       end
 
-  (* "W.F" for at least one digit in W or F *)
-  fun scanMantissa getc src =
+  fun fromDecimal {class, sign, digits, exp} =
       let
-        val (whole, src1) = scanDigits getc src
-        val (frac, src2) =
-            case getc src1 of
-              SOME(#".", src') =>
-                (case scanDigits getc src' of
-                   ("", _) => ("", src1)
-                 | result => result)
-            | _ => ("", src1)
+        fun signed x = SOME(copySign(x, if sign then ~1.0 else 1.0))
       in
-        if whole = "" andalso frac = "" then NONE
-        else SOME(String.concat[whole, ".", frac], src2)
+        case class of
+          IEEE.ZERO => signed 0.0
+        | IEEE.INF  => signed posInf
+        | IEEE.NAN  => signed(posInf - posInf)
+        | _         => if List.all (fn d => Int.<=(0, d) andalso Int.<=(d, 9)) digits
+                       then signed(fromDigits(digits, exp)) else NONE
       end
 
-  (* the exponent's digits, with "-" when negative *)
-  fun scanExp getc src =
-      getc src >>= (fn(c, src1) =>
-        if c = #"e" orelse c = #"E" then
-          let
-            val (sign, src2) =
-                case getc src1 of
-                  SOME(#"-", src') => ("-", src')
-                | SOME(#"~", src') => ("-", src')
-                | SOME(#"+", src') => ("", src')
-                | _ => ("", src1)
-          in
-            case scanDigits getc src2 of
-              ("", _) => NONE
-            | (digits, src3) => SOME(String.concat[sign, digits], src3)
-          end
-        else NONE
-      )
-
-  fun scan getc src =
-      scanSign getc (StringCvt.skipWS getc src) >>= (fn(sign, src1) =>
-        case scanTextual (Substring.full "infinity") getc src1 of
-          SOME src2 => SOME(sign*posInf, src2)
-        | NONE =>
-        case scanTextual (Substring.full "inf") getc src1 of
-          SOME src2 => SOME(sign*posInf, src2)
-        | NONE =>
-        case scanTextual (Substring.full "nan") getc src1 of
-          SOME src2 => SOME(0.0*posInf, src2)
-        | NONE =>
-        scanMantissa getc src1 >>= (fn(man, src2) =>
-          let
-            val signText = if sign < 0.0 then "-" else ""
-            val (exp, src3) = case scanExp getc src2 of
-                                NONE => ("0", src2)
-                              | SOME result => result
-          in
-            SOME(fromDecimal'(String.concat[signText, man, "E", exp]), src3)
-          end
-        )
-      )
+  fun scan getc src           =
+      case IEEE.scan getc src of
+        SOME(d, src') => Option.map (fn x => (x, src')) (fromDecimal d)
+      | NONE          => NONE
 
   val toString   = use{b = "Real.toString"} : real -> string
   val fromString = StringCvt.scanString scan

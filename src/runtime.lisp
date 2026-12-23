@@ -1595,7 +1595,7 @@ equal to themselves."
         (t (sml-check-unchecked-int (abs v) v))))
 (defun sml-floor (v) (sml-real-to-integer v #'floor))
 (defun sml-ceil (v) (sml-real-to-integer v #'ceiling))
-(defun sml-round (v) (sml-real-to-integer v #'round))
+(defun sml-round (v) (sml-real-to-integer v #'portable-round))
 (defun sml-trunc (v) (sml-real-to-integer v #'truncate))
 (declaim (inline sml-real-sqrt))
 (defun sml-real-sqrt (x)
@@ -2470,12 +2470,19 @@ beyond Int's range (CHECK) Overflow."
         ((sml-real-infinite-p x) (sml-raise-named-exception "Overflow"))
         (t (funcall check (values (funcall rounder x))))))
 
+(defun sml-real-integral (x rounder)
+  "Real.realFloor and friends.  A zero result has the sign of X, which not
+every host's ROUNDER gives it."
+  (if (sml-real-finite-p x)
+      (float-sign x (abs (values (funcall rounder x))))
+      x))
+
 (defun sml-real-to-large-int (mode)
   "Real.toLargeInt MODE: the IEEEReal.rounding_mode constructor MODE picks
 the rounding; the result is unbounded (LargeInt is IntInf)."
   (let ((rounder (cdr (assoc (sml-unqualified-name mode)
                              '(("TO_NEGINF" . floor) ("TO_POSINF" . ceiling)
-                               ("TO_ZERO" . truncate) ("TO_NEAREST" . round))
+                               ("TO_ZERO" . truncate) ("TO_NEAREST" . portable-round))
                              :test #'string=))))
     (lambda (x) (sml-real-to-integer x rounder #'identity))))
 
@@ -2546,11 +2553,12 @@ DIGITS, else scientific, with trailing zeros dropped."
                        (sml-exponent-string e))))))
 
 (defun sml-real-exact (magnitude)
-  "IEEEReal.toString of Real.toDecimal: 0.DIGITSEk, the shortest digits."
+  "IEEEReal.toString of Real.toDecimal: 0.DIGITSEk, the shortest digits,
+without the exponent when it is 0."
   (if (zerop magnitude)
       "0.0"
       (multiple-value-bind (k digits) (portable-flonum-to-digits magnitude)
-        (format nil "0.~AE~:[~;~~~]~D" digits (minusp k) (abs k)))))
+        (format nil "0.~A~:[~A~;~]" digits (zerop k) (sml-exponent-string k)))))
 
 (defun sml-real-fmt (kind digits x)
   "Real.fmt: KIND is :sci, :fix or :gen (DIGITS digits after the point,
@@ -2594,28 +2602,31 @@ beyond the doubles."
           (or (portable-rational-to-double q)
               (sml-real-infinity (minusp q)))))))
 
-(defun sml-real-from-decimal-string (string)
-  "The double nearest to STRING, [-]W.FE[-]X (W or F may be empty), as
-Real.scan reads it."
-  (let* ((negative (and (plusp (length string)) (char= (char string 0) #\-)))
-         (start (if negative 1 0))
-         (point (position #\. string))
-         (e (position #\E string))
-         (whole (subseq string start point))
-         (fraction (subseq string (1+ point) e))
-         (digits (concatenate 'string whole fraction))
-         (mantissa (if (string= digits "") 0 (parse-integer digits)))
-         (exponent (- (parse-integer string :start (1+ e)) (length fraction)))
-         ;; The decimal exponent of the leading digit, roughly.
-         (magnitude (+ exponent (length (string-left-trim "0" digits))))
-         (value (cond ((zerop mantissa) 0d0)
-                      ((> magnitude 330) nil)
-                      ((< magnitude -360) 0d0)
-                      (t (portable-rational-to-double
-                          (* mantissa (expt 10 exponent)))))))
-    (cond ((null value) (sml-real-infinity negative))
-          (negative (- value))
-          (t value))))
+(defun sml-real-to-digits (x)
+  "The digits D1 ... DN, as few as identify the positive double X, and the
+exponent E with X = 0.D1...DN * 10^E, as Real.toDecimal has them."
+  (multiple-value-bind (e digits) (portable-flonum-to-digits x)
+    (sml-tuple (map 'list #'digit-char-p digits) e)))
+
+(defun sml-real-from-digits (tuple)
+  "The double nearest to 0.D1...DN * 10^E, for the list of digits D1 ... DN
+and the integer E in TUPLE; an infinity beyond the doubles."
+  (let ((mantissa 0)
+        (length 0)
+        (exponent (sml-tuple-second tuple)))
+    (loop for digits on (sml-tuple-first tuple)
+          for digit = (car digits)
+          if (and (eql mantissa 0) (eql digit 0))
+            do (decf exponent)
+          else
+            do (setf mantissa (+ (* 10 mantissa) digit))
+               (incf length))
+    (cond ((eql mantissa 0) 0d0)
+          ((> exponent 330) (sml-real-infinity nil))
+          ((< exponent -360) 0d0)
+          (t (or (portable-rational-to-double
+                  (* mantissa (expt 10 (- exponent length))))
+                 (sml-real-infinity nil))))))
 
 (defun sml-real-to-string (x)
   "Real.toString, which is Real.fmt (StringCvt.GEN NONE)."
@@ -2695,7 +2706,7 @@ C's except that a 1 or ~1 to an infinite power is a NaN."
   (let ((result (sml-ln x)))
     (if (sml-real-finite-p result)
         (let* ((result (/ result (log 10d0)))
-               (n (round result)))
+               (n (portable-round result)))
           (if (and (<= -307 n 308)
                    (= x (coerce (expt 10 n) 'double-float)))
               (coerce n 'double-float)
@@ -3074,12 +3085,12 @@ name, for `use{b = NAME}'.")
                     ("Real.floor" . ,(lambda (x) (sml-real-to-integer x #'floor)))
                     ("Real.ceil" . ,(lambda (x) (sml-real-to-integer x #'ceiling)))
                     ("Real.trunc" . ,(lambda (x) (sml-real-to-integer x #'truncate)))
-                    ("Real.round" . ,(lambda (x) (sml-real-to-integer x #'round)))
+                    ("Real.round" . ,(lambda (x) (sml-real-to-integer x #'portable-round)))
                     ("Real.toLargeInt" . ,#'sml-real-to-large-int)
-                    ("Real.realFloor" . ,(lambda (x) (if (sml-real-finite-p x) (ffloor x) x)))
-                    ("Real.realCeil" . ,(lambda (x) (if (sml-real-finite-p x) (fceiling x) x)))
-                    ("Real.realTrunc" . ,(lambda (x) (if (sml-real-finite-p x) (ftruncate x) x)))
-                    ("Real.realRound" . ,(lambda (x) (if (sml-real-finite-p x) (fround x) x)))
+                    ("Real.realFloor" . ,(lambda (x) (sml-real-integral x #'ffloor)))
+                    ("Real.realCeil" . ,(lambda (x) (sml-real-integral x #'fceiling)))
+                    ("Real.realTrunc" . ,(lambda (x) (sml-real-integral x #'ftruncate)))
+                    ("Real.realRound" . ,(lambda (x) (sml-real-integral x #'portable-fround)))
                     ("Real.rem" . ,#'sml-real-rem)
                     ("Real.copySign" . ,(lambda (tuple)
                                           (float-sign (sml-tuple-second tuple)
@@ -3100,7 +3111,17 @@ name, for `use{b = NAME}'.")
                     ("Real.precision" . ,(sml-constant-primitive 53))
                     ("Real.radix" . ,(sml-constant-primitive 2))
                     ("Real.toString" . ,#'sml-real-to-string)
-                    ("Real.fromDecimalString" . ,#'sml-real-from-decimal-string)
+                    ("Real.toDigits" . ,#'sml-real-to-digits)
+                    ("Real.fromDigits" . ,#'sml-real-from-digits)
+                    ("IEEEReal.setRoundingMode"
+                     . ,(lambda (mode)
+                          (unless (portable-set-rounding-mode mode)
+                            (sml-raise (funcall (sml-initial-exception "Fail")
+                                                "IEEEReal.setRoundingMode: not supported")))
+                          (sml-unit)))
+                    ("IEEEReal.getRoundingMode" . ,(lambda (unit)
+                                                     (declare (ignore unit))
+                                                     *sml-rounding-mode*))
                     ("Real.toManExp" . ,#'sml-real-to-man-exp)
                     ("Real.fromManExp" . ,#'sml-real-from-man-exp)
                     ("Real.fmt" . ,(lambda (tuple)

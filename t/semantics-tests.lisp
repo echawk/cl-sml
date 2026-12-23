@@ -1409,3 +1409,108 @@ val _ = F.remove f;"))))
   (run-sml "val saved = TextIO.getOutstream TextIO.stdOut")
   (is (string= (lines "a b") (run-sml "val _ = print \"a \"
 val _ = TextIO.StreamIO.output (TextIO.getOutstream TextIO.stdOut, \"b\\n\")"))))
+
+(test decimal-approximations
+  (is (string= (lines "nan+/0 normal+123456/3 normal-1/1 normal+1/0 normal+5/~1 normal+1/24 subnormal+5/~323 normal+17976931348623157/309 zero+/0 zero-/0 inf+/0 inf-/0"
+                      "nan 0.123456E3 ~0.1E1 0.1 0.5E~1 0.1E24 0.5E~323 0.17976931348623157E309 0.0 ~0.0 inf ~inf"
+                      "true"
+                      "true true true"
+                      "1.25 ~0.5 ~0.0 NONE NONE inf ~0.0 inf 0.0 ~0.0 ~inf")
+               (run-sml "val r = Real.toString  val b = Bool.toString  val i = Int.toString
+fun line l = print (String.concatWith \" \" l ^ \"\\n\")
+fun cls c = case c of IEEEReal.NAN => \"nan\" | IEEEReal.INF => \"inf\" | IEEEReal.ZERO => \"zero\"
+                    | IEEEReal.NORMAL => \"normal\" | IEEEReal.SUBNORMAL => \"subnormal\"
+fun show ({class, sign, digits, exp} : IEEEReal.decimal_approx) =
+    String.concat [cls class, if sign then \"-\" else \"+\", String.concat (map i digits), \"/\", i exp]
+val inf = Real.posInf  val nan = inf - inf
+val xs = [123.456, ~1.0, 0.1, 0.05, 1E23, Real.minPos, Real.maxFinite, 0.0, ~0.0, inf, ~inf]
+val _ = line (map (show o Real.toDecimal) (nan :: xs))
+val _ = line (map (IEEEReal.toString o Real.toDecimal) (nan :: xs))
+val _ = line [b (List.all (fn x => IEEEReal.toString (Real.toDecimal x) = Real.fmt StringCvt.EXACT x)
+                          (nan :: xs))]
+fun same x = let val y = valOf (Real.fromDecimal (Real.toDecimal x))
+             in Real.== (x, y) andalso Real.signBit x = Real.signBit y end
+fun many (0, _) = true
+  | many (n, x) = same x andalso same (~x) andalso same (1.0 / x) andalso many (n - 1, x * 7.000737)
+val _ = line [b (List.all same xs), b (many (700, 1E~300)),
+              b (Real.isNan (valOf (Real.fromDecimal (Real.toDecimal nan))))]
+fun from (class, sign, digits, exp) =
+    case Real.fromDecimal {class = class, sign = sign, digits = digits, exp = exp} of
+      NONE => \"NONE\" | SOME x => r x
+val N = IEEEReal.NORMAL
+val _ = line [from (N, false, [1,2,5], 1), from (N, true, [0,0,5], 2), from (N, true, [], 7),
+              from (N, false, [1,10], 0), from (N, false, [~1], 0), from (N, false, [1], 400),
+              from (N, true, [1], ~400), from (N, false, [1], valOf Int.maxInt),
+              from (N, false, [0,1], valOf Int.minInt), from (IEEEReal.ZERO, true, [1], 1),
+              from (IEEEReal.INF, true, [77], 0)]")))
+  (is (string= (lines "normal+125/2<> normal-125/2<x> normal+5/0<> normal+5/1<.> normal+1/3<> zero+/0<> zero-/0<> normal+1/1<e> normal+15/1<e+z> normal+1/3<> normal+1/~1<> NONE NONE NONE NONE normal+1/~319<>"
+                      "inf+/0<> inf-/0<> inf+/0<in> nan-/0<> nan+/0<> NONE inf+/0<> zero-/0<> zero+/0<>"
+                      "~0.25E1"
+                      "1.0 0.5 1.5 ~0.0025 1.0 1.0 NONE 3.25 inf ~inf nan inf 0.0 0.3 ~0.0")
+               (run-sml "val i = Int.toString
+fun line l = print (String.concatWith \" \" l ^ \"\\n\")
+fun cls c = case c of IEEEReal.NAN => \"nan\" | IEEEReal.INF => \"inf\" | IEEEReal.ZERO => \"zero\"
+                    | IEEEReal.NORMAL => \"normal\" | IEEEReal.SUBNORMAL => \"subnormal\"
+fun scan s =
+    case IEEEReal.scan Substring.getc (Substring.full s) of
+      NONE => \"NONE\"
+    | SOME ({class, sign, digits, exp}, rest) =>
+        String.concat [cls class, if sign then \"-\" else \"+\", String.concat (map i digits), \"/\",
+                       i exp, \"<\", Substring.string rest, \">\"]
+val _ = line (map scan [\"12.50\", \" \\t~0.0125e3x\", \".5\", \"5.\", \"+100\", \"0.00\", \"-0\", \"1e\", \"1.5e+z\",
+                        \"1E+2\", \"1e~2\", \"e5\", \"\", \".\", \"+\", \"1E~320\"])
+val _ = line (map scan [\"inf\", \"-INFINITY\", \"infin\", \"~nan\", \"NaN\", \"na\",
+                        \"1E99999999999999999999\", \"~1E-99999999999999999999\",
+                        \"0E99999999999999999999\"])
+val _ = line [case IEEEReal.fromString \"~2.5\" of SOME a => IEEEReal.toString a | NONE => \"NONE\"]
+val _ = line (map (fn s => case Real.fromString s of NONE => \"NONE\" | SOME x => Real.toString x)
+                  [\"1\", \".5\", \"+1.5\", \"~2.5e~3\", \"1.\", \"1e\", \"e5\", \"  3.25xyz\", \"+infinity\", \"~INF\",
+                   \"nan\", \"1E400\", \"1E~400\", \"0.3\", \"~0.0\"])"))))
+
+#+sbcl
+(test rounding-modes
+  (is (string= (lines "nearest true true true true"
+                      "nearest:0.3:true down:0.3:true up:0.3:true zero:0.3:true"
+                      "3,~2,1,1,1.0,~0.0,2.0 3,~2,1,1,1.0,~0.0,2.0 3,~2,1,1,1.0,~0.0,2.0 3,~2,1,1,1.0,~0.0,2.0")
+               (run-sml "open IEEEReal
+fun line l = print (String.concatWith \" \" l ^ \"\\n\")
+val b = Bool.toString
+fun name m = case m of TO_NEAREST => \"nearest\" | TO_NEGINF => \"down\" | TO_POSINF => \"up\" | TO_ZERO => \"zero\"
+fun id x = x
+fun under m f = (setRoundingMode m; f () before setRoundingMode TO_NEAREST)
+fun third () = id 1.0 / id 3.0
+fun minus () = id ~1.0 / id 3.0
+val near = third ()
+val _ = line [name (getRoundingMode ()),
+              b (under TO_POSINF third > near), b (Real.== (under TO_NEGINF third, near)),
+              b (under TO_NEGINF minus < ~near), b (Real.== (under TO_ZERO minus, ~near))]
+(* conversions to and from decimals are to the nearest in each mode *)
+val _ = line (map (fn m => under m (fn () => name (getRoundingMode ()) ^ \":\" ^ Real.toString 0.3 ^ \":\"
+                                     ^ b (Real.== (valOf (Real.fromString \"0.3\"), 0.3))))
+                  [TO_NEAREST, TO_NEGINF, TO_POSINF, TO_ZERO])
+(* and so is rounding to an integer *)
+val _ = line (map (fn m => under m (fn () => String.concatWith \",\"
+                                      (Int.toString (Real.round (id 1.3 + id 1.3))
+                                       :: Int.toString (Real.round (id ~2.5))
+                                       :: Int.toString (Real.toInt TO_NEAREST (id 0.7))
+                                       :: LargeInt.toString (Real.toLargeInt TO_NEAREST (id 0.7))
+                                       :: map (Real.toString o Real.realRound) [0.7, ~0.2, 1.5])))
+                  [TO_NEAREST, TO_NEGINF, TO_POSINF, TO_ZERO])
+val _ = setRoundingMode TO_POSINF")))
+  ;; The mode is kept for the next SML code, and is never the host's.
+  (is (eq :nearest (getf (sb-int:get-floating-point-modes) :rounding-mode)))
+  (is (string= (lines "true true")
+               (run-sml "fun id x = x
+val up = id 1.0 / id 3.0
+val mode = IEEEReal.getRoundingMode ()
+val _ = IEEEReal.setRoundingMode IEEEReal.TO_NEAREST
+val _ = print (Bool.toString (up > id 1.0 / id 3.0) ^ \" \"
+               ^ Bool.toString (mode = IEEEReal.TO_POSINF) ^ \"\\n\")")))
+  (is (eq :nearest (getf (sb-int:get-floating-point-modes) :rounding-mode))))
+
+(test real-integral-parts-keep-the-sign-of-zero
+  (is (string= (lines "~1.0 ~0.0 ~0.0 ~0.0" "0.0 1.0 0.0 0.0" "~0.0 ~0.0 ~0.0 ~0.0"
+                      "~3.0 ~2.0 ~2.0 ~2.0" "1E300 1E300 1E300 1E300" "~inf ~inf ~inf ~inf")
+               (run-sml "val _ = List.app (fn x => print (String.concatWith \" \"
+  (map (fn f => Real.toString (f x)) [Real.realFloor, Real.realCeil, Real.realTrunc, Real.realRound])
+  ^ \"\\n\")) [~0.4, 0.4, ~0.0, ~2.5, 1E300, Real.negInf]"))))
