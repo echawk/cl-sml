@@ -168,9 +168,10 @@ the indented continuation lines of long types."
              (remove-duplicates (pattern-bound-symbols (second decl)) :test #'eq)))
     (:val-rec
      (let ((sym (sml-symbol (second decl))))
-       (list (format nil "val ~A = <fn>~A"
-                     (repl-symbol-display-name sym)
-                     (repl-type-suffix sym)))))
+       (unless (equal (second decl) "rec%") ; `val rec _ = ...'
+         (list (format nil "val ~A = <fn>~A"
+                       (repl-symbol-display-name sym)
+                       (repl-type-suffix sym))))))
     (:fun
      (let ((sym (sml-symbol (second decl))))
        (list (format nil "val ~A = <fn>~A"

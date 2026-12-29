@@ -13,7 +13,8 @@
  *   through Date.localOffset and Date.isDst; %Z prints "UTC" for a zero
  *   offset and nothing otherwise, as no time zone names are known.
  * - fmt knows %a %A %b %B %c %d %H %I %j %m %M %p %S %U %w %W %x %X %y %Y
- *   %Z %% of the Basis and C's %D %e %F %h %n %R %t %T %u %z.
+ *   %Z %%; any other %c stands for c, as the Basis has it.
+ * - scan takes exactly what toString writes, but for a wrong weekday.
  *)
 
 structure Date :> DATE =
@@ -87,13 +88,15 @@ struct
           second = secs mod 60}
       end
 
-  fun normaliseOffset t =
-      (* Into (-24h, 24h), as the Basis asks. *)
-      let val s = timeToSeconds t
-      in secondsToTime (Int.rem (s, day0)) end
+  (* An offset of whole days and a rest: the rest, in (-24h, 24h), is the
+   * date's offset, and the days are added to the date. *)
+  fun offsetDays NONE = 0
+    | offsetDays (SOME t) = Int.quot (timeToSeconds t, day0)
+  fun normaliseOffset t = secondsToTime (Int.rem (timeToSeconds t, day0))
 
   fun date {year, month, day, hour, minute, second, offset} =
-      let val wall = (daysFromCivil (year, monthNumber month, 1) + day - 1) * day0
+      let val wall = (daysFromCivil (year, monthNumber month, 1) + day - 1
+                      + offsetDays offset) * day0
                      + hour * 3600 + minute * 60 + second
       in {wall = wall, offset = Option.map normaliseOffset offset, dst = NONE}
       end
@@ -152,41 +155,23 @@ struct
           #"a" => abbrev (List.nth (weekdayNames, wd))
         | #"A" => List.nth (weekdayNames, wd)
         | #"b" => abbrev (List.nth (monthNames, m - 1))
-        | #"h" => abbrev (List.nth (monthNames, m - 1))
         | #"B" => List.nth (monthNames, m - 1)
         | #"c" => String.concatWith " " [f #"a", f #"b", f #"d", f #"X", f #"Y"]
         | #"d" => two dd
-        | #"e" => pad (2, #" ") dd
-        | #"D" => String.concatWith "/" [f #"m", f #"d", f #"y"]
-        | #"F" => String.concatWith "-" [f #"Y", f #"m", f #"d"]
         | #"H" => two h
         | #"I" => two (if h mod 12 = 0 then 12 else h mod 12)
         | #"j" => three (yd + 1)
         | #"m" => two m
         | #"M" => two mi
-        | #"n" => "\n"
         | #"p" => if h < 12 then "AM" else "PM"
-        | #"R" => f #"H" ^ ":" ^ f #"M"
         | #"S" => two s
-        | #"t" => "\t"
-        | #"T" => f #"X"
-        | #"u" => Int.toString (if wd = 0 then 7 else wd)
         | #"U" => two ((yd + 7 - wd) div 7)
         | #"w" => Int.toString wd
         | #"W" => two ((yd + 7 - (wd + 6) mod 7) div 7)
-        | #"x" => f #"D"
+        | #"x" => String.concatWith "/" [f #"m", f #"d", f #"y"]
         | #"X" => String.concatWith ":" [f #"H", f #"M", f #"S"]
         | #"y" => two (y mod 100)
         | #"Y" => Int.toString y
-        | #"z" =>
-            (case offset d of
-               NONE => ""
-             | SOME t =>
-                 let val east = ~ (timeToSeconds t)
-                     val a = Int.abs east
-                 in (if east < 0 then "-" else "+") ^ two (a div 3600)
-                    ^ two (a mod 3600 div 60)
-                 end)
         | #"Z" => (case offset d of
                      SOME t => if timeToSeconds t = 0 then "UTC" else ""
                    | NONE => "")
@@ -228,7 +213,6 @@ struct
             case getc src of
               SOME (c', src') => if c = c' then SOME src' else NONE
             | NONE => NONE
-        fun spaces src = StringCvt.skipWS getc src
         fun find (name, names) =
             let fun go (_, []) = NONE
                   | go (i, n :: ns) = if abbrev n = name then SOME i else go (i + 1, ns)
@@ -236,18 +220,22 @@ struct
         fun >>= (NONE, _) = NONE
           | >>= (SOME x, f) = f x
         infix >>=
+        (* After exactly one space *)
+        fun nextWord (src, n) = char (src, #" ") >>= (fn src => word (src, n))
+        fun nextNumber (src, k) =
+            char (src, #" ") >>= (fn src => number (src, k, k))
       in
-        word (spaces src, 3) >>= (fn (wname, src) =>
+        word (StringCvt.skipWS getc src, 3) >>= (fn (wname, src) =>
         find (wname, weekdayNames) >>= (fn _ =>
-        word (spaces src, 3) >>= (fn (mname, src) =>
+        nextWord (src, 3) >>= (fn (mname, src) =>
         find (mname, monthNames) >>= (fn m =>
-        number (spaces src, 1, 2) >>= (fn (dd, src) =>
-        number (spaces src, 2, 2) >>= (fn (h, src) =>
+        nextNumber (src, 2) >>= (fn (dd, src) =>
+        nextNumber (src, 2) >>= (fn (h, src) =>
         char (src, #":") >>= (fn src =>
         number (src, 2, 2) >>= (fn (mi, src) =>
         char (src, #":") >>= (fn src =>
         number (src, 2, 2) >>= (fn (s, src) =>
-        number (spaces src, 1, 9) >>= (fn (y, src) =>
+        nextNumber (src, 4) >>= (fn (y, src) =>
           if dd < 1 orelse dd > 31 orelse h > 23 orelse mi > 59 orelse s > 61
           then NONE
           else SOME (date {year = y, month = List.nth (months, m), day = dd,

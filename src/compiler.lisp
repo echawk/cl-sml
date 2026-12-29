@@ -261,7 +261,11 @@ or be a COMMON-LISP symbol such as T, so it must not be bound by LET."
                                (resolve-sml-long-name name)
                                name)))
         (or (compile-time-sml-env-symbol resolved-name)
-            (sml-bound-symbol resolved-name)))))
+            (if (sml-long-name-p name)
+                (sml-long-name-bound-symbol
+                 resolved-name
+                 (resolve-structure-prefix (subseq name 0 (position #\. name))))
+                (sml-bound-symbol resolved-name))))))
 
 ;;; Binding cells (see PUBLISH-SML-BINDING).  A program refers to the
 ;;; bindings it makes itself through *SML-BINDING-SYMBOL-ENV* and
@@ -274,6 +278,38 @@ or be a COMMON-LISP symbol such as T, so it must not be bound by LET."
 binding of that name the program made last, or :PLAIN when the program last
 bound it to the package's symbol itself (a datatype constructor, a member
 of a functor instance bound at run time).")
+
+(defvar *sml-open-structures* nil
+  "While a structure's body is compiled: a list (qualified-name . table) for
+it and each structure around it, the innermost first.  The table maps the
+qualified names of members that the body has bound so far to what
+*SML-UNIT-CELLS* had for them before it (NIL for nothing): in
+
+  structure A = struct fun f x = A.f x + 1 end
+
+A.f is the member of the A before this one.")
+
+(defmacro with-open-sml-structure ((qualified-name) &body body)
+  `(let ((*sml-open-structures* (acons ,qualified-name (make-hash-table :test #'equal)
+                                       *sml-open-structures*)))
+     ,@body))
+
+(defun set-sml-unit-cell (qualified-name cell)
+  "The program's newest binding of QUALIFIED-NAME is CELL (or :PLAIN)."
+  (loop for (nil . table) in *sml-open-structures*
+        do (unless (nth-value 1 (gethash qualified-name table))
+             (setf (gethash qualified-name table)
+                   (gethash qualified-name *sml-unit-cells*))))
+  (setf (gethash qualified-name *sml-unit-cells*) cell))
+
+(defun sml-long-name-bound-symbol (qualified-name structure)
+  "The symbol holding what a long name denotes that starts with the
+structure STRUCTURE (its qualified name) and resolves to QUALIFIED-NAME."
+  (let ((open (cdr (assoc structure *sml-open-structures* :test #'equal))))
+    (multiple-value-bind (cell bound) (and open (gethash qualified-name open))
+      (if bound
+          (sml-bound-symbol qualified-name cell)
+          (sml-bound-symbol qualified-name)))))
 
 (defun sml-binding-cell-symbol-p (symbol)
   "Is SYMBOL a binding cell, |name;k|, rather than a package's symbol for an
@@ -288,12 +324,12 @@ SML name (which cannot contain `;')?"
     (sml-symbol (subseq name 0 (position #\; name :from-end t))
                 (symbol-package cell))))
 
-(defun sml-bound-symbol (qualified-name)
+(defun sml-bound-symbol (qualified-name
+                         &optional (unit-cell (and *sml-unit-cells*
+                                                   (gethash qualified-name *sml-unit-cells*))))
   "The symbol holding the binding of QUALIFIED-NAME in scope: the cell of
 its newest binding, or the package's symbol for it."
   (let* ((symbol (sml-symbol qualified-name))
-         (unit-cell (and *sml-unit-cells*
-                         (gethash qualified-name *sml-unit-cells*)))
          ;; A name the package does not bind denotes the basis's binding.
          (basis-symbol (and (not unit-cell)
                             (not (sml-name-bound-p symbol))
@@ -348,15 +384,15 @@ same code."
     (when *sml-reserved-cells*
       (setf (gethash cell *sml-reserved-cells*) t))
     (when *sml-unit-cells*
-      (setf (gethash qualified *sml-unit-cells*) cell
-            (gethash qualified *sml-unit-cell-counts*)
+      (set-sml-unit-cell qualified cell)
+      (setf (gethash qualified *sml-unit-cell-counts*)
             (sml-cell-index cell symbol)))
     cell))
 
 (defun note-sml-plain-binding (qualified-name)
   "The program binds QUALIFIED-NAME to the package's symbol itself."
   (when *sml-unit-cells*
-    (setf (gethash qualified-name *sml-unit-cells*) :plain)))
+    (set-sml-unit-cell qualified-name :plain)))
 
 (defun compile-binding-publication (cell type)
   "Forms that make CELL, of TYPE, the newest binding of its name (or
@@ -876,14 +912,16 @@ with the structures of DECS before it."
       (let* ((source (resolve-structure-prefix name))
              (members (lookup-sml-module-members-for-compiler name *sml-local-structure-members*)))
         (dolist (member members)
-          (note-sml-alias-binding (current-qualified-sml-name member)
-                                  (qualify-sml-name source member))
-          (push `(alias-sml-module-member-to-name
-                  ,(target-sml-package-name)
-                  ,(current-qualified-sml-name member)
-                  ,source
-                  ,member)
-                forms))))
+          (let ((cell (note-sml-alias-binding (current-qualified-sml-name member)
+                                              source member)))
+            (push (if cell
+                      (compile-outer-member-alias (current-qualified-sml-name member) cell)
+                      `(alias-sml-module-member-to-name
+                        ,(target-sml-package-name)
+                        ,(current-qualified-sml-name member)
+                        ,source
+                        ,member))
+                  forms)))))
     ;; The opened structures' substructures now go by their own names: where
     ;; such a name denoted another structure, its members are forgotten.
     (loop for (name nil . members) in (reverse (opened-substructures `(:open ,names)))
@@ -915,13 +953,27 @@ with the structures of DECS before it."
             do (pushnew (concatenate 'string "." (subseq member 0 dot)) prefixes
                         :test #'string=)))))
 
-(defun note-sml-alias-binding (qualified-name source-name)
-  "The program binds QUALIFIED-NAME to what SOURCE-NAME denotes (`open',
-structure aliases)."
+(defun compile-outer-member-alias (qualified-name cell)
+  "A form that binds QUALIFIED-NAME to CELL, which NOTE-SML-ALIAS-BINDING
+returned."
+  `(publish-sml-binding ',(sml-symbol qualified-name) ',cell
+                        (lookup-sml-binding-type ',cell)))
+
+(defun note-sml-alias-binding (qualified-name structure member)
+  "The program binds QUALIFIED-NAME to what MEMBER of STRUCTURE, a qualified
+name, denotes (`open', structure aliases).  Return its cell when that is not
+the newest binding of the member's name, which the run time would find: the
+structure being compiled has the name STRUCTURE too, and has bound the
+member already."
   (when *sml-unit-cells*
-    (let ((source (sml-bound-symbol source-name)))
-      (setf (gethash qualified-name *sml-unit-cells*)
-            (if (sml-binding-cell-symbol-p source) source :plain)))))
+    (let* ((source-name (qualify-sml-name structure member))
+           (newest (sml-bound-symbol source-name))
+           (source (sml-long-name-bound-symbol source-name structure)))
+      (set-sml-unit-cell qualified-name
+                         (if (sml-binding-cell-symbol-p source) source :plain))
+      (and (not (eq source newest))
+           (sml-binding-cell-symbol-p source)
+           source))))
 
 (defun note-sml-instance-bindings (structure-name)
   "The program binds the members of structure STRUCTURE-NAME, a functor
@@ -932,7 +984,7 @@ their own (see BIND-SML-FUNCTOR-INSTANCE)."
       (maphash (lambda (name cell)
                  (declare (ignore cell))
                  (when (string-prefix-p prefix name)
-                   (setf (gethash name *sml-unit-cells*) :plain)))
+                   (set-sml-unit-cell name :plain)))
                *sml-unit-cells*))))
 
 (defun exception-alias-type (target)
@@ -2913,15 +2965,20 @@ calls it with the fields of its argument."
     ((eq (car ast) :open)
      (compile-open-form (second ast)))
     ((eq (car ast) :structure-alias)
-     (dolist (member (lookup-sml-module-members-for-compiler
-                      (third ast) *sml-local-structure-members*))
-       (note-sml-alias-binding
-        (qualify-sml-name (qualified-structure-declaration-name ast) member)
-        (qualify-sml-name (resolve-structure-prefix (third ast)) member)))
-     `(alias-sml-structure-alias
-       ,(target-sml-package-name)
-       ,(qualified-structure-declaration-name ast)
-       ,(resolve-structure-prefix (third ast))))
+     (let* ((name (qualified-structure-declaration-name ast))
+            (source (resolve-structure-prefix (third ast)))
+            (outer-members
+              (loop for member in (lookup-sml-module-members-for-compiler
+                                   (third ast) *sml-local-structure-members*)
+                    for target = (qualify-sml-name name member)
+                    for cell = (note-sml-alias-binding target source member)
+                    when cell
+                      collect (compile-outer-member-alias target cell)))
+            (alias `(alias-sml-structure-alias
+                     ,(target-sml-package-name) ,name ,source)))
+       (if outer-members
+           `(progn ,alias ,@outer-members)
+           alias)))
     ((eq (car ast) :structure-app)
      (compile-structure-application ast local-exceptions lexical-env))
     ((eq (car ast) :functor)
@@ -2932,10 +2989,11 @@ calls it with the fields of its argument."
             ;; A substructure's name denotes it after its declaration (see
             ;; COMPILE-PROGRAM-DECLS); before, e.g. in its own body, it
             ;; denotes the structure the name had outside.
-            (forms (let ((*sml-module-prefix* module-name))
-                     (compile-program-decls (third ast)
-                                            local-exceptions
-                                            lexical-env))))
+            (forms (with-open-sml-structure (module-name)
+                     (let ((*sml-module-prefix* module-name))
+                       (compile-program-decls (third ast)
+                                              local-exceptions
+                                              lexical-env)))))
        `(progn
           ,@forms
           (register-sml-structure-members ,(target-sml-package-name) ,module-name ',members))))

@@ -13,9 +13,10 @@ struct
                     nrows : int option, ncols : int option}
   datatype traversal = RowMajor | ColMajor
 
-  fun array(r, c, x) =
-      if r < 0 orelse c < 0 then raise Size
-      else {data = Array.array(r * c, x), nrows = r, ncols = c}
+  fun cells(r, c) = if r < 0 orelse c < 0 then raise Size
+                    else r * c handle Overflow => raise Size
+
+  fun array(r, c, x) = {data = Array.array(cells(r, c), x), nrows = r, ncols = c}
 
   fun fromList nil = {data = Array.fromList nil, nrows = 0, ncols = 0}
     | fromList (rows as first::_) =
@@ -64,13 +65,13 @@ struct
       end
 
   fun tabulate t (r, c, f) =
-      if r < 0 orelse c < 0 then raise Size else
       let
-        val cells = Array.array(r * c, NONE)
+        val n = cells(r, c)
+        val cells = Array.array(n, NONE)
       in
         iterate t (0, 0, r, c)
                 (fn (i, j) => Array.update(cells, i * c + j, SOME(f(i, j))));
-        {data = Array.tabulate(r * c, fn k => Option.valOf(Array.sub(cells, k))),
+        {data = Array.tabulate(n, fn k => Option.valOf(Array.sub(cells, k))),
          nrows = r, ncols = c}
       end
 

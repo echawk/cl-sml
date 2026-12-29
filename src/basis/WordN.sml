@@ -49,8 +49,9 @@ local
                SOME(#"w", src2) =>
                  (case getc src2 of
                     SOME(c, src3) =>
-                      if radix = HEX andalso (c = #"x" orelse c = #"X")
-                      then src3 else src2
+                      if Bool.not(radix = HEX) then src2
+                      else if c = #"x" orelse c = #"X" then src3
+                      else src (* the number is the 0 *)
                   | NONE => src2)
              | SOME(c, src2) =>
                  if radix = HEX andalso (c = #"x" orelse c = #"X")
@@ -234,9 +235,9 @@ end;
 
 structure Word63 :> WORD =
 struct
-  type word         = Word.word (* the run time's integers, below 2^32 *)
+  type word         = Word.word (* the run time's integers, below 2^63 *)
 
-  val wordSize      = 32
+  val wordSize      = 63
 
   val toLarge       = use{b = "Word63.toLarge"} : word -> LargeWord.word
   val toLargeX      = use{b = "Word63.toLargeX"} : word -> LargeWord.word
@@ -287,9 +288,9 @@ end;
 
 structure Word31 :> WORD =
 struct
-  type word         = Word.word (* the run time's integers, below 2^32 *)
+  type word         = Word.word (* the run time's integers, below 2^31 *)
 
-  val wordSize      = 32
+  val wordSize      = 31
 
   val toLarge       = use{b = "Word31.toLarge"} : word -> LargeWord.word
   val toLargeX      = use{b = "Word31.toLargeX"} : word -> LargeWord.word

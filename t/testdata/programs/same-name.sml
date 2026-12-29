@@ -1,0 +1,46 @@
+(* In the body of `structure A = ...', A is the structure of that name before
+ * it.  Prints only what is wrong. *)
+fun p s n = if Int.toString n = s then ()
+            else print ("expected " ^ s ^ ", got " ^ Int.toString n ^ "\n");
+structure A = struct fun f x = x + 1 end;
+structure A = struct fun f x = A.f x * 2 end;
+val () = p "4" (A.f 1);
+structure A = struct fun g x = A.f x * 2 fun f x = A.f x + 5 fun h x = A.f (f x) end;
+val () = p "9" (A.f 1);
+val () = p "8" (A.g 1);
+val () = p "20" (A.h 1);
+structure List = struct open List fun map (l, f) = List.map f l end;
+val () = p "2" (length (List.map ([1,2], fn x => x)));
+structure B = struct val x = 1 val z = 5 end;
+structure B = struct val x = 2 open B val y = x end;
+val () = p "1" B.y; val () = p "1" B.x;
+structure B = struct val x = 7 structure C = B val y = C.x + x val z = B.z end;
+val () = p "8" B.y; val () = p "5" B.z;
+structure B = struct structure B = struct val x = 10 end val x = B.x + 1 end;
+val () = p "11" B.x; val () = p "10" B.B.x;
+structure D = struct structure E = struct val x = 1 end end;
+structure D = struct structure E = struct val x = D.E.x + 1 val y = x end val z = E.x + D.E.x end;
+val () = p "2" D.E.y; val () = p "3" D.z;
+structure E = struct val x = 1 end;
+structure G = struct structure E = struct val w = 2 val x = E.x + w end val y = E.x end;
+val () = p "3" G.y;
+functor F (X : sig val x : int end) = struct structure E = struct val x = X.x + E.x end val u = E.x end;
+structure H = F (val x = 40);
+val () = p "41" H.u;
+structure H = F (struct val x = 40 + H.u end);
+val () = p "82" H.u;
+structure H = struct val u = 2 structure K = F (struct val x = H.u end) val v = K.u end;
+val () = p "83" H.v;
+structure Q :> sig type t val a : t val f : t -> int end = struct type t = int val a = 1 fun f x = x end;
+structure Q = struct open Q fun f x = Q.f x + 100 val r = f a end;
+val () = p "101" Q.r;
+structure X = struct exception Foo of int fun g () = raise Foo 1 end;
+structure X = struct exception Foo of string fun h () = X.g () handle X.Foo n => n | Foo _ => 9 end;
+val () = p "1" (X.h ());
+structure T = struct datatype t = C of int end;
+structure T = struct fun g x = T.C x fun u (T.C x) = x datatype t = C of string val r = u (g 6) end;
+val () = p "6" T.r;
+val () = let structure A = struct fun f x = A.f x + 1 end in p "10" (A.f 1) end;
+local structure A = struct fun f x = A.f x + 1 end in structure A2 = struct fun f x = A.f x + 1 end end;
+val () = p "11" (A2.f 1);
+val () = print "done\n";

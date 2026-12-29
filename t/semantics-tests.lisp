@@ -1470,7 +1470,7 @@ val _ = line (map (fn s => case Real.fromString s of NONE => \"NONE\" | SOME x =
 #+sbcl
 (test rounding-modes
   (is (string= (lines "nearest true true true true"
-                      "nearest:0.3:true down:0.3:true up:0.3:true zero:0.3:true"
+                      "nearest:0.3:true down:0.3:true up:0.3:false zero:0.3:true"
                       "3,~2,1,1,1.0,~0.0,2.0 3,~2,1,1,1.0,~0.0,2.0 3,~2,1,1,1.0,~0.0,2.0 3,~2,1,1,1.0,~0.0,2.0")
                (run-sml "open IEEEReal
 fun line l = print (String.concatWith \" \" l ^ \"\\n\")
@@ -1484,7 +1484,7 @@ val near = third ()
 val _ = line [name (getRoundingMode ()),
               b (under TO_POSINF third > near), b (Real.== (under TO_NEGINF third, near)),
               b (under TO_NEGINF minus < ~near), b (Real.== (under TO_ZERO minus, ~near))]
-(* conversions to and from decimals are to the nearest in each mode *)
+(* conversions from decimals are in the mode, those to decimals to the nearest *)
 val _ = line (map (fn m => under m (fn () => name (getRoundingMode ()) ^ \":\" ^ Real.toString 0.3 ^ \":\"
                                      ^ b (Real.== (valOf (Real.fromString \"0.3\"), 0.3))))
                   [TO_NEAREST, TO_NEGINF, TO_POSINF, TO_ZERO])
@@ -1808,7 +1808,7 @@ val _ = (OS.FileSys.remove \"s2/b\"; OS.FileSys.rmDir \"s2\"; OS.FileSys.chDir b
                       "\"a\\nAgAA2\\^Zend?'\""
                       "NONE"
                       "\"ab\""
-                      "\"a\\\"b\""
+                      "\"a\""   ; the Basis takes no bare "
                       "\"\\\\x\""
                       "\"tab\""
                       "NONE"
@@ -2004,3 +2004,22 @@ end;
 structure T = struct datatype t = A of int * int | B of int | C | W of int * int -> int end;
 structure R = F (structure T = T);
 val () = print (String.concatWith \" \" (map (Int.toString o R.f) [T.A (1, 2), T.B 7, T.C, T.W op +]) ^ \" -\" ^ Int.toString (R.diff (T.A (3, 9))) ^ \"\\n\");"))))
+
+;;; Programs in files
+
+(test programs-that-check-themselves
+  ;; Each prints what it finds wrong, and then "done".
+  (dolist (name '("same-name" "basis-corners"))
+    (let ((source (uiop:read-file-string
+                   (asdf:system-relative-pathname
+                    "cl-sml" (format nil "t/testdata/programs/~A.sml" name)))))
+      (is (string= (lines "done") (run-sml source))))))
+
+(test val-rec-with-a-wildcard
+  (is (string= (lines "ok!!" "3")
+               (run-sml "val rec _ = fn x => x;
+val rec (f as g as _) = fn x => x ^ \"!\";
+val rec _ = fn x => h x and h = fn 0 => 0 | n => h (n - 1);
+structure S = struct val rec _ = fn x => x val y = 3 end;
+val () = let val rec _ : int -> int = fn x => x in print (f (g \"ok\") ^ \"\\n\") end;
+val () = print (Int.toString (S.y + h 5) ^ \"\\n\");"))))

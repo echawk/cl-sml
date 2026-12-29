@@ -23,24 +23,14 @@
           (type-namer-names namer))
     (incf (type-namer-count namer))))
 
-(defun oclass-string (class)
-  (format nil "[~{~A~^, ~}]"
-          ;; The Basis's types are told apart by their structures' names.
-          (mapcar #'tyname-instance-name
-                  (cons (oclass-default class)
-                        (sort (remove (oclass-default class) (copy-list (oclass-tynames class)))
-                              #'< :key #'tyname-stamp)))))
-
 (defun tvar-string (var namer)
   (cond ((cdr (assoc var (type-namer-names namer))))
         ((tvar-unknown var) "?")
         ((and (tvar-rigid var) (tvar-name var)))
-        (t (let ((name (concatenate 'string
-                                    (type-var-name (type-namer-count namer)
-                                                   (tvar-equality var))
-                                    (if (tvar-overload var)
-                                        (oclass-string (tvar-overload var))
-                                        ""))))
+        ;; An overloaded variable is printed as the type it is without
+        ;; further uses.
+        ((tvar-overload var) (tyname-name (oclass-default (tvar-overload var))))
+        (t (let ((name (type-var-name (type-namer-count namer) (tvar-equality var))))
              (incf (type-namer-count namer))
              (push (cons var name) (type-namer-names namer))
              name))))

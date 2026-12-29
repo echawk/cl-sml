@@ -217,6 +217,8 @@ struct
   fun scanC getc src =
       getc src >>= (fn(c, src') =>
         if c = #"\\" then scanCEscape getc src' else
+        (* cl-sml: the Basis takes a bare ' here, but not a bare " *)
+        if c = #"\"" then NONE else
         if isPrint c then SOME(c, src') else
         NONE
       )

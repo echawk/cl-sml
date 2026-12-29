@@ -33,8 +33,7 @@ struct
 
   val now           = use{b = "Time.now"} : unit -> time
 
-  fun fmt n t       = Real.fmt (StringCvt.FIX(SOME(if n < 0 then 0 else n)))
-                               (toReal t)
+  fun fmt n t       = Real.fmt (StringCvt.FIX(SOME n)) (toReal t)
   val toString      = fmt 3
   fun scan getc src = case Real.scan getc src of
                         SOME(r, src') => SOME(fromReal r, src')

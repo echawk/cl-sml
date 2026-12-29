@@ -18,7 +18,7 @@ struct
   val collate = String.collate
 
   val fromList = use{b = "CharVector.fromList"} : elem list-> vector
-  fun tabulate(n, f) = fromList(List.tabulate(n, f))
+  val tabulate = use{b = "CharVector.tabulate"} : int * (int -> elem) -> vector
   fun update(vec, i, x) =
       if i < 0 orelse i >= length vec then raise Subscript
       else tabulate(length vec, fn j => if j = i then x else sub(vec, j))

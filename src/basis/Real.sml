@@ -121,7 +121,7 @@ struct
    * digits that read back as the number, and from any digits to the
    * nearest number. *)
   val toDigits                = use{b = "Real.toDigits"} : real -> int list * int
-  val fromDigits              = use{b = "Real.fromDigits"} : int list * int -> real
+  val fromDigits              = use{b = "Real.fromDigits"} : int list * int * bool -> real
 
   fun toDecimal x             =
       let
@@ -144,7 +144,7 @@ struct
         | IEEE.INF  => signed posInf
         | IEEE.NAN  => signed(posInf - posInf)
         | _         => if List.all (fn d => Int.<=(0, d) andalso Int.<=(d, 9)) digits
-                       then signed(fromDigits(digits, exp)) else NONE
+                       then signed(fromDigits(digits, exp, sign)) else NONE
       end
 
   fun scan getc src           =

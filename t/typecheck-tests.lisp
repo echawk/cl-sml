@@ -617,3 +617,40 @@ val x = (raise A.X) handle B.Y => 0 | A.X => 1")))
   ;; Arrays admit equality whatever their elements do.
   (is (not (rejects "val a = Array.array (1, 1.0) val b = a = a val c = Array.array (1, fn x => x + 1) = Array.array (1, fn x => x)")))
   (is (not (rejects "val s : Text.Substring.substring = Substring.full \"a\""))))
+
+(test values-that-are-not-generalised-stay-so
+  ;; The type variable of r is free in the context, so that a function that
+  ;; mentions r does not quantify it.
+  (dolist (template '("local val r = ref nil in fun g x = (r := x :: !r; !r) end val a = g 1 val b = g true"
+                      "val x = let val r = ref nil fun g x = (r := x :: !r; !r) val a = g 1 val b = g true in b end"
+                      "structure S = struct local val f = (fn x => x) (fn x => x) in val g = fn x => f x end val a = g 1 val b = g true end"))
+    (is (rejects template "do not agree")))
+  (is (rejects "local val f = (fn x => x) (fn x => x) datatype t = A val g = fn x => f x in val a = g A end"
+               "escape")))
+
+(test names-that-cannot-be-bound
+  ;; Definition sections 2.4, 2.9 and 3.5.
+  (flet ((refused-p (source)
+           (handler-case (progn (check source) nil)
+             (error () t))))
+    (dolist (source '("datatype t = nil" "datatype t = it" "datatype t = true of int"
+                      "exception nil" "exception it" "exception ref = Div" "datatype t = A | ="
+                      "abstype t = op :: of int with end"
+                      "val op = = ()" "val rec (op =) = fn _ => 13" "fun op = () = ()"
+                      "fun f (op =) = ()" "exception ="
+                      "signature S = sig val true : bool end" "signature S = sig exception it end"
+                      "signature S = sig datatype t = nil end" "signature S = sig val = : unit end"
+                      "type ('a, 'a) t = unit" "datatype ('a, 'a) t = T" "fun ('a, 'a) f (x : 'a) = x"
+                      "val ('a, 'a) f = fn (x : 'a) => x" "signature S = sig type ('a , 'a) t end"))
+      (is (refused-p source) "~A was accepted" source))
+    (is (not (refused-p "val it = 1 fun it x = x val b = op = (1, 2) signature S = sig val it : int end")))))
+
+(test the-text-that-resolves-overloading
+  ;; HaMLet's test dec-strdec: core declarations that follow each other
+  ;; resolve it together, but not beyond a `structure' or, on top level, a `;'.
+  (is (binds "fun double x = x + x val y = double 2.0" "val double : real -> real"))
+  (is (binds "structure M = struct val m = 0wx3F val n = Word8.notb m end val x = M.n" "val x : word8"))
+  (is (rejects "fun double x = x + x; val y = double 2.0;" "overloading class"))
+  (is (rejects "structure X = struct fun double x = x + x structure X = struct end val y = double 2.0 end"
+               "overloading class"))
+  (is (rejects "val x = 1 val y = 0 structure S = struct val z = 99999999999999999999 end" "out of the range")))

@@ -18,8 +18,24 @@
       with `abstype2` / in general; HaMLet fails them too), `functor-poly`
       (HaMLet fails it too).
     - Must be rejected or warned: 9/9.  `dec-strdec`: overloading is
-      resolved per value declaration, so cases A to C are rejected like
-      HaMLet does (allowed) and B'' and C' are rejected (required).
+      resolved per sequence of core declarations, the largest text that the
+      Definition allows, so cases B, C and B' are accepted as in MLton, and
+      B'' and C' are rejected (required).
+  - The regression tests of MLton and the ML Kit (`regression/`, `test/` in
+    their repositories; not copied here, they have their own licences), each
+    program run by `cl-sml --run` and its output compared, 2026-12:
+    - MLton: 172 of the 252 with an expected output give it, and all 117 of
+      `regression/fail` are rejected.  ML Kit: 119 of 170.
+    - Most others need what is not Standard ML or optional in the Basis:
+      `MLton.*` (threads, signals, finalizers, `size`), `Real32`, `Word5` and
+      the like, `INetSock`, `WideChar`, Kit's `prim` and regions, old Basis
+      names, or continuations thrown to twice.
+    - Sizes and limits that the Basis leaves open: 63-bit int, 62-bit word,
+      `Vector.maxLen`, `101.0` for `Real.toString 101.0` (MLton: `101`), `~0`.
+    - Kept apart from both on purpose: `Char.fromString "\""` is
+      `SOME #"\""`; `val rec C = fn ...`, C a constructor, raises Bind, as the
+      Definition's rule 126 and HaMLet have it; `0w1` read in hexadecimal is
+      the 0 before `w1` (as in MLton, not in the Kit).
     - Matter of interpretation: `flexrecord2`, `undetermined2` rejected,
       as HaMLet does.
   - Real-world corpus (`t/realworld/run.sh`, `MODES=native`, 119 programs

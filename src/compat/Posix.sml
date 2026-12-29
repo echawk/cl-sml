@@ -51,8 +51,9 @@ struct
     fun fork () : pid option = unsupported "Process.fork"
     fun exec (_ : string * string list) = unsupported "Process.exec"
     fun execp (_ : string * string list) = unsupported "Process.execp"
+    (* At once, as _exit does: no atExit actions, no buffers written *)
     fun exit (w : Word8.word) =
-        OS.Process.exit (if w = 0w0 then OS.Process.success else OS.Process.failure)
+        ClSml.exitNow (Word8.toInt w)
     fun sleep t = (OS.Process.sleep t; Time.zeroTime)
   end
 

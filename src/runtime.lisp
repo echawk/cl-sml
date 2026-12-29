@@ -1712,6 +1712,23 @@ and NaNs (which compare false) are SML-REAL-TO-INTEGER's."
 (defun sml-concat (strings)
   (apply #'concatenate 'string strings))
 
+(macrolet ((define (name documentation make type)
+             `(defun ,name (tuple)
+                ,documentation
+                (let ((n (sml-tuple-first tuple))
+                      (f (sml-tuple-second tuple)))
+                  (declare (type function f))
+                  (unless (< -1 n array-dimension-limit)
+                    (sml-raise-named-exception "Size"))
+                  (let ((result (,@make n)))
+                    (declare (type ,type result))
+                    (dotimes (i n result)
+                      (setf (aref result i) (funcall f i))))))))
+  (define sml-vector-tabulate "Vector.tabulate."
+    (make-array) simple-vector)
+  (define sml-string-tabulate "CharVector.tabulate."
+    (make-string) sml-string))
+
 (defun sml-string-concat (strings)
   "String.concat: the strings in the list STRINGS, copied once each."
   (let ((size 0))
@@ -2847,11 +2864,17 @@ exponent E with X = 0.D1...DN * 10^E, as Real.toDecimal has them."
     (if (logbitp 63 bits) (float-sign -1d0 magnitude) magnitude)))
 
 (defun sml-real-from-digits (tuple)
-  "The double nearest to 0.D1...DN * 10^E, for the list of digits D1 ... DN
-and the integer E in TUPLE; an infinity beyond the doubles."
+  "The double for 0.D1...DN * 10^E in the current rounding mode, for the
+list of digits D1 ... DN and the integer E in TUPLE; the third of TUPLE says
+whether the number is negative, which the caller sees to."
   (let ((mantissa 0)
         (length 0)
-        (exponent (sml-tuple-second tuple)))
+        (exponent (sml-tuple-second tuple))
+        (rounding (case *sml-rounding-mode*
+                    (0 #'round)
+                    (1 (if (sml-tuple-ref tuple 3) #'ceiling #'floor))
+                    (2 (if (sml-tuple-ref tuple 3) #'floor #'ceiling))
+                    (t #'floor))))
     (loop for digits on (sml-tuple-first tuple)
           for digit = (car digits)
           if (and (eql mantissa 0) (eql digit 0))
@@ -2860,11 +2883,14 @@ and the integer E in TUPLE; an infinity beyond the doubles."
             do (setf mantissa (+ (* 10 mantissa) digit))
                (incf length))
     (cond ((eql mantissa 0) 0d0)
-          ((> exponent 330) (sml-real-infinity nil))
-          ((< exponent -360) 0d0)
-          (t (or (portable-rational-to-double
-                  (* mantissa (expt 10 (- exponent length))))
-                 (sml-real-infinity nil))))))
+          (t (or (and (<= exponent 330)
+                      (portable-rational-to-double
+                       ;; Any number below the least double is as good.
+                       (* mantissa (expt 10 (- (max exponent -360) length)))
+                       rounding))
+                 (if (eq rounding #'floor)
+                     most-positive-double-float
+                     (sml-real-infinity nil)))))))
 
 (defun sml-real-to-string (x)
   "Real.toString, which is Real.fmt (StringCvt.GEN NONE)."
@@ -3046,8 +3072,8 @@ directory joined with its name."
   (sml-unit))
 
 (defun sml-os-process-terminate (status)
-  (finish-output)
-  (uiop:quit (if (integerp status) status 0)))
+  "OS.Process.terminate, which leaves buffered output unwritten."
+  (uiop:quit (if (integerp status) status 0) nil))
 
 (defvar *sml-exit-actions* nil
   "The functions given to OS.Process.atExit, the last first.")
@@ -3306,6 +3332,8 @@ name, for `use{b = NAME}'.")
                     ("Array.copyVec" . ,(lambda (tuple)
                                           (sml-array-copy-vector (svref tuple 1) (svref tuple 2)
                                                                  (svref tuple 3))))
+                    ("Vector.tabulate" . ,#'sml-vector-tabulate)
+                    ("CharVector.tabulate" . ,#'sml-string-tabulate)
                     ("CharVector.fromList" . ,(lambda (list)
                                                 (coerce list 'string)))
 	                    ("TextIO.stdIn" . ,(sml-constant-primitive :text-io-stdin))
@@ -3345,7 +3373,7 @@ name, for `use{b = NAME}'.")
                     ("TextIO.flushOut" . ,#'sml-text-io-flush-out)
 	                    ("OS.FileSys.getDir" . ,#'sml-os-file-sys-get-dir)
 	                    ("OS.FileSys.chDir" . ,#'sml-os-file-sys-ch-dir)
-                    ("Math.e" . ,(sml-constant-primitive (coerce (exp 1) 'double-float)))
+                    ("Math.e" . ,(sml-constant-primitive (exp 1d0)))
                     ("Math.pi" . ,(sml-constant-primitive (coerce pi 'double-float)))
                     ("Math.sqrt" . ,#'sml-sqrt)
                     ("Math.sin" . ,#'sml-sin)
@@ -3387,8 +3415,12 @@ name, for `use{b = NAME}'.")
                     ("Real.realRound" . ,(lambda (x) (sml-real-integral x #'portable-fround)))
                     ("Real.rem" . ,#'sml-real-rem)
                     ("Real.copySign" . ,(lambda (tuple)
-                                          (float-sign (sml-tuple-second tuple)
-                                                      (abs (sml-tuple-first tuple)))))
+                                          ;; Not (float-sign y |x|), which
+                                          ;; multiplies: a NaN keeps its sign.
+                                          (let ((magnitude (abs (sml-tuple-first tuple))))
+                                            (if (minusp (float-sign (sml-tuple-second tuple)))
+                                                (- magnitude)
+                                                magnitude))))
                     ("Real.signBit" . ,(lambda (x) (minusp (float-sign x))))
                     ("Real.isNan" . ,#'sml-real-nan-p)
                     ("Real.isFinite" . ,#'sml-real-finite-p)
@@ -3477,7 +3509,7 @@ name, for `use{b = NAME}'.")
                                           (internal-time-nanoseconds (get-internal-run-time))))
                     ("Timer.realTime" . ,(lambda (unit)
                                            (declare (ignore unit))
-                                           (internal-time-nanoseconds (get-internal-real-time)))))
+                                           (portable-monotonic-nanoseconds))))
                   :test #'string=))
       (sml-primitive-stub name)))
 

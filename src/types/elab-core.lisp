@@ -256,12 +256,12 @@ unchecked."
 (defun note-overloaded (node vars)
   (dolist (var vars)
     (when (tvar-overload var)
-      (push (cons node var) *overloaded*))))
+      (push (list var node *position-fallback*) *overloaded*))))
 
 (defun literal-type (class node)
   "Rule 1 / Appendix E.1: a special constant of overloading CLASS."
   (let ((var (fresh-tvar :overload class)))
-    (push (cons node var) *overloaded*)
+    (push (list var node *position-fallback*) *overloaded*)
     (annotate node :type var)
     var))
 
@@ -665,16 +665,22 @@ and TypeScheme.normalise order them)."
   ;; fields it names may be quantified.
   (dolist (row (open-rows type))
     (setf (tvar-level row) (min (tvar-level row) outer-level)))
-  (let* ((candidates (remove-if (lambda (var)
+  (let* ((free (reverse (free-tvars type)))
+         (candidates (remove-if (lambda (var)
                                   (or (<= (tvar-level var) outer-level)
                                       (tvar-overload var)
                                       (tvar-row var)
                                       (tvar-unknown var)))
-                                (reverse (free-tvars type))))
+                                free))
          (vars (cond (nonexpansive candidates)
                      (*native-relaxed-value-restriction*
                       (intersection candidates (covariant-tvars type)))
                      (t nil))))
+    ;; What is not quantified is now free in the context, where the function
+    ;; g of `val r = ref nil  fun g x = r := [x]' must not quantify it.
+    (dolist (var free)
+      (unless (member var vars :test #'eq)
+        (setf (tvar-level var) (min (tvar-level var) outer-level))))
     (append (sort (remove-if-not #'tvar-rigid vars) #'string< :key #'tvar-name)
             (sort (remove-if #'tvar-rigid vars) #'< :key #'tvar-id))))
 
@@ -1077,15 +1083,27 @@ INSTANCE (see TYNAME-INSTANCE-NAME), or NIL if it is unbounded or not one."
           (elab-error node "constant ~D is out of the range of type ~A"
                       value (tyname-name (second type))))))))
 
+(defun structure-level-dec-p (dec)
+  "Is DEC one that only structure-level declarations may have, not a core
+declaration `dec'?"
+  (case (car dec)
+    ((:structure :structure-alias :structure-app :functor :signature) t)
+    (:local (or (some #'structure-level-dec-p (second dec))
+                (some #'structure-level-dec-p (third dec))))))
+
 (defun resolve-overloading ()
   "Default the overloaded type variables still unresolved [Appendix E],
-then check that the integer and word constants fit their types."
-  (loop for (nil . var) in (reverse *overloaded*)
+then check that the integer and word constants fit their types.  The text
+that may resolve an overloaded name is `no larger than the smallest enclosing
+structure-level declaration', which is a sequence of core declarations up to
+the next `structure'; like MLton, unlike HaMLet, this takes all of it."
+  (loop for (var) in (reverse *overloaded*)
         do (let ((var (repr var)))
              (when (and (tvar-p var) (tvar-overload var))
                (setf (tvar-link var) (con-type (oclass-default (tvar-overload var)))))))
-  (loop for (node . var) in *overloaded*
-        do (check-literal-range node var)))
+  (loop for (var node *position-fallback*) in *overloaded*
+        do (check-literal-range node var))
+  (setf *overloaded* nil))
 
 (defun check-top-level-env (node env)
   "No undetermined or explicit type variable may remain free on top level,
@@ -1127,15 +1145,17 @@ program is a sequence of top-level declarations, each ended by `;')?"
         (and (>= i 0) (char= (char *source* i) #\;))))))
 
 (defun elab-top-level-decs (c decs)
-  "Elaborate the top-level declarations DECS in context C, resolving
-overloading at the end of each.  Returns the environment they bind.  As in
-HaMLet, the types of the bindings must be determined by the end of each
-program (top-level declarations ended by `;', or the end of the text)."
+  "Elaborate the top-level declarations DECS in context C.  Returns the
+environment they bind.  Overloading is resolved and, as in HaMLet, the types
+of the bindings must be determined by the end of each program (top-level
+declarations ended by `;', or the end of the text)."
   (let ((env (make-env))
         (program (make-env))
         (last-node nil)
-        (saw-unknown nil))
+        (saw-unknown nil)
+        (*overloaded* nil))
     (flet ((end-program ()
+             (resolve-overloading)
              (let ((*saw-unknown* saw-unknown))
                (check-top-level-env last-node program))
              (setf program (make-env)
@@ -1143,8 +1163,9 @@ program (top-level declarations ended by `;', or the end of the text)."
       (do-dec-groups (group decs (context-plus-env c env) cell)
         (when (and last-node (program-boundary-p (first group)))
           (end-program))
-        (let* ((*overloaded* nil)
-               (*deferred-records* nil)
+        (when (structure-level-dec-p (first group))
+          (resolve-overloading))
+        (let* ((*deferred-records* nil)
                (*saw-unknown* nil)
                (*level* 0)
                (*pending-top-level-decs* nil)
@@ -1155,7 +1176,6 @@ program (top-level declarations ended by `;', or the end of the text)."
             (let ((last (nthcdr (1- (length group)) cell)))
               (setf (cdr last) (append *pending-top-level-decs* (cdr last)))))
           (let ((*position-fallback* (first group)))
-            (resolve-overloading)
             (check-flexible-records))
           (when *saw-unknown* (setf saw-unknown t))
           (setf env (env-plus env increment)

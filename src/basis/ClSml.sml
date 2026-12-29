@@ -15,9 +15,14 @@ sig
 
   (* The descriptors of standard input, output and error: 0, 1 and 2. *)
   val ioDesc : int -> OS.IO.iodesc
+
+  (* End the process at once with an exit code from 0 to 255: what atExit was
+   * given is not run and buffers are not written. *)
+  val exitNow : int -> 'a
 end =
 struct
   fun pointerEq p = (use{b = "General.pointerEq"} : 'a * 'a -> bool) p
   val vector = Vector.fromList
   val ioDesc = OSIORep.ofInt
+  fun exitNow n = (use{b = "OS.Process.terminate"} : int -> 'a) n
 end;

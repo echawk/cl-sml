@@ -13,7 +13,7 @@ struct
   fun sub x      = (use{b = "Vector.sub"} : 'a vector * int -> 'a) x
   fun fromList x = (use{b = "Vector.fromList"} : 'a list-> 'a vector) x
 
-  fun tabulate(n, f)        = fromList(List.tabulate(n, f))
+  fun tabulate x = (use{b = "Vector.tabulate"} : int * (int -> 'a) -> 'a vector) x
 
   fun update(vec, i, x)     = if i < 0 orelse i >= length vec then raise Subscript
                               else tabulate(length vec,

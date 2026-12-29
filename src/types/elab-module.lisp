@@ -20,13 +20,15 @@
 
 (defun elab-strdecs (c decs)
   "[Rules 56-60] A structure-level declaration sequence.  Overloading is
-resolved at the end of each declaration, so that a structure is complete
-before it is matched against a signature."
-  (let ((env (make-env)))
+resolved at the end of the sequence (see RESOLVE-OVERLOADING), so that a
+structure is complete before it is matched against a signature."
+  (let ((env (make-env))
+        (*overloaded* nil))
     (do-dec-groups (group decs (context-plus-env c env))
-      (setf env (env-plus env (elab-dec (context-plus-env c env) group)))
-      (let ((*position-fallback* (first group)))
-        (resolve-overloading)))
+      (when (structure-level-dec-p (first group))
+        (resolve-overloading))
+      (setf env (env-plus env (elab-dec (context-plus-env c env) group))))
+    (resolve-overloading)
     env))
 
 (defun elab-strexp (c strexp)

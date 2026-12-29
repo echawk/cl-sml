@@ -39,9 +39,9 @@ struct
 
   fun Int_min(i, j)           = if i < j then i else j
   fun Int_max(i, j)           = if i > j then i else j
-  fun triml k (s, i, n)       = if k < 0 then raise Subscript else
+  fun triml k                 = if k < 0 then raise Subscript else fn (s, i, n) =>
                                 (s, i + Int_min(k, n), Int_max(n - k, 0))
-  fun trimr k (s, i, n)       = if k < 0 then raise Subscript else
+  fun trimr k                 = if k < 0 then raise Subscript else fn (s, i, n) =>
                                 (s, i, Int_max(n - k, 0))
 
   fun slice(ss, i, SOME m)    = slice'(ss, i, m)

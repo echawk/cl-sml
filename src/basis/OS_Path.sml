@@ -85,8 +85,10 @@ struct
     fun joinDirFile{dir, file} =
         let
           val {isAbs, vol, arcs} = fromString dir
-          val arcs =
-              if List.null arcs andalso file = "" then [] else arcs@[file]
+          (* cl-sml: the root's one empty arc goes ("//b") *)
+          val arcs = case arcs of [""] => nil | _ => arcs
+          val arcs = if List.null arcs andalso Bool.not isAbs andalso file = ""
+                     then [] else arcs@[file]
         in
           toString{isAbs = isAbs, vol = vol, arcs = arcs}
         end
@@ -192,6 +194,7 @@ struct
           val {isAbs = isAbs1, vol = vol1, arcs = arcs1} = fromString path
           val {isAbs = isAbs2, vol = vol2, arcs = arcs2} = fromString abs
           val arcs1 = case arcs1 of [""] => nil | _ => arcs1
+          val arcs2 = case arcs2 of [""] => nil | _ => arcs2
         in
           if Bool.not isAbs2 then
             raise Path

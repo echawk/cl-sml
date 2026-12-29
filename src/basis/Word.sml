@@ -61,10 +61,10 @@ struct
         if Bool.not(c1 = #"0") then NONE else
         if radix = HEX andalso (c2 = #"x" orelse c2 = #"X") then SOME src2 else
         if Bool.not(c2 = #"w") then NONE else
+        (* cl-sml: 0wx only in hexadecimal, and there 0w is no prefix *)
+        if Bool.not(radix = HEX) then SOME src2 else
         getc src2 >>= (fn(c3, src3) =>
-          (* cl-sml: 0wx only in hexadecimal *)
-          SOME(if radix = HEX andalso (c3 = #"x" orelse c3 = #"X")
-               then src3 else src2)
+          if c3 = #"x" orelse c3 = #"X" then SOME src3 else NONE
         )
       ))
   fun scanOptPrefix radix getc src =

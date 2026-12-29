@@ -317,16 +317,36 @@ that is not known."
         ((>= (abs x) (scale-float 1d0 52)) x)
         (t (coerce (portable-round x) 'double-float))))
 
-(defun portable-rational-to-double (q)
+(defun portable-monotonic-nanoseconds ()
+  "Nanoseconds of a clock that never goes back, from some fixed time."
+  (macrolet ((clock ()
+               (or #+sbcl
+                   ;; SBCL's GET-INTERNAL-REAL-TIME reads a coarse clock, a
+                   ;; tick of which is some milliseconds.  Older SBCLs do not
+                   ;; name the other one.
+                   (let ((read (find-symbol "CLOCK-GETTIME" "SB-UNIX"))
+                         (clock (find-symbol "CLOCK-MONOTONIC" "SB-UNIX")))
+                     (setf clock (if (and clock (boundp clock))
+                                     (symbol-value clock)
+                                     #+linux 1))
+                     (and read clock (fboundp read)
+                          `(multiple-value-bind (seconds nanoseconds) (,read ,clock)
+                             (+ (* seconds 1000000000) nanoseconds))))
+                   '(round (* (get-internal-real-time) 1000000000)
+                           internal-time-units-per-second))))
+    (clock)))
+
+(defun portable-rational-to-double (q &optional (rounding #'round))
   "The double nearest to the rational Q, ties to even, or NIL when Q is
-beyond the double range.  Hosts' COERCE and readers do not all round
+beyond the double range.  ROUNDING may be FLOOR or CEILING, for the nearest
+double on that side of a positive Q.  Hosts' COERCE and readers do not all round
 correctly (ECL reads 1d23 one ulp too high), so this uses integer
 arithmetic; only exactly representable values are handed to the host."
   (cond
     ((and (integerp q) (< (abs q) (expt 2 53)))
      (coerce q 'double-float))
     ((minusp q)
-     (let ((magnitude (portable-rational-to-double (- q))))
+     (let ((magnitude (portable-rational-to-double (- q) rounding)))
        (and magnitude (- magnitude))))
     (t
      ;; 2^l <= q < 2^(l+1); the result has 53 significant bits, fewer when
@@ -335,7 +355,7 @@ arithmetic; only exactly representable values are handed to the host."
        (when (< q (expt 2 l))
          (decf l))
        (let* ((e (max (- l 52) -1074))
-              (n (round q (expt 2 e))))
+              (n (funcall rounding q (expt 2 e))))
          (when (<= (* n (expt 2 e)) most-positive-double-float)
            (with-portable-float-traps-masked
              (scale-float (coerce n 'double-float) e))))))))

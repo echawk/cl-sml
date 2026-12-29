@@ -160,6 +160,16 @@
 (defun sml-vid-token-name (token)
   (if (sml-token-reserved-p token :equals) "=" (sml-token-value token)))
 
+(defun check-sml-binding-name (token &optional value-spec-p)
+  "Signal a syntax error if the name TOKEN may not be bound as a constructor
+or an exception constructor, or, if VALUE-SPEC-P, specified as a value
+(Definition sections 2.4, 2.9 and 3.5)."
+  (let ((name (sml-vid-token-name token)))
+    (when (or (member name '("true" "false" "nil" "::" "ref" "=") :test #'string=)
+              (and (not value-spec-p) (string= name "it")))
+      (sml-parse-error-at token "`~A' cannot be bound again" name))
+    name))
+
 (defun expect-sml-alnum-id (what)
   (let ((token (current-sml-token)))
     (unless (eq (sml-token-kind token) :alnum)
@@ -546,6 +556,9 @@ heuristic): capitalized names are constructors."
          (let ((token (current-sml-token)))
            (unless (eq (sml-token-kind token) :tyvar)
              (sml-parse-expected "a type variable"))
+           (when (member (sml-token-value token) tyvars :test #'string=)
+             (sml-parse-error-at token "type variable ~A is bound twice"
+                                 (sml-token-value token)))
            (push (sml-token-value (next-sml-token)) tyvars))
          (unless (accept-sml-reserved :comma)
            (return)))
@@ -907,6 +920,8 @@ where PAT is."
           (let ((id (current-sml-token)))
             (unless (or (sml-vid-token-p id) (eq (sml-token-kind id) :long))
               (sml-parse-expected "an identifier after `op'"))
+            (when (sml-token-reserved-p id :equals)
+              (check-sml-binding-name id))
             (next-sml-token)
             (list :%id (sml-vid-token-name id) (sml-token-start id))))
          (:lbrace (parse-sml-record-pattern))
@@ -1227,7 +1242,8 @@ the Common Lisp generated for a binding came from.")
   "The :val-rec nodes of `rec PAT = EXP'.  PAT is a variable or a layered
 pattern `v1 <: ty> as v2 <: ty> as ...', all of whose variables denote the
 function (Definition section 2.9 and rule 26; HaMLet test valrec): the first
-is bound to EXP, the others to its eta expansion.  The nodes of the
+is bound to EXP, the others to its eta expansion.  A wildcard may be in any
+place; alone, it stands for a variable no program can name.  The nodes of the
 variables bound by `as' are marked :layered; when the other one names a
 constructor, the binding raises Bind (rule 126 matches the pattern in the
 environment outside the `val rec')."
@@ -1244,9 +1260,10 @@ environment outside the `val rec')."
                      ((and (consp pat) (member (car pat) '(:pat-var :pat-ctor)))
                       (setf atomic (second pat))
                       (push (second pat) names))
+                     ((eq pat :wild))
                      (t (sml-parse-expected "a variable in `val rec'")))))
       (walk pat))
-    (setf names (nreverse names))
+    (setf names (or (nreverse names) (list "rec%")))
     (flet ((atomic-plist (name)
              (and (not (equal name atomic)) (list :layered t))))
       (let ((type-plist (and type (list :type type))))
@@ -1430,6 +1447,7 @@ the parameters have or-patterns."
       (let ((token (current-sml-token)))
         (unless (sml-vid-token-p token)
           (sml-parse-expected "a constructor name"))
+        (check-sml-binding-name token)
         (next-sml-token)
         (let ((arg-type (and (accept-sml-reserved :of) (parse-sml-ty))))
           (push (list :ctor-def (sml-vid-token-name token)
@@ -1549,6 +1567,7 @@ into scope, when known.  Returns them as (status . name) pairs."
       (let ((token (current-sml-token)))
         (unless (sml-vid-token-p token)
           (sml-parse-expected "an exception name"))
+        (check-sml-binding-name token)
         (next-sml-token)
         (let ((name (sml-vid-token-name token)))
           (cond
@@ -1798,6 +1817,7 @@ into scope, when known.  Returns them as (status . name) pairs."
            (let ((token (current-sml-token)))
              (unless (sml-vid-token-p token)
                (sml-parse-expected "a value name"))
+             (check-sml-binding-name token t)
              (next-sml-token)
              (expect-sml-reserved :colon)
              (push (list :spec-val (sml-vid-token-name token) (parse-sml-ty)) specs)
@@ -1853,6 +1873,7 @@ into scope, when known.  Returns them as (status . name) pairs."
            (let ((token (current-sml-token)))
              (unless (sml-vid-token-p token)
                (sml-parse-expected "an exception name"))
+             (check-sml-binding-name token)
              (next-sml-token)
              (let ((arg-type (and (accept-sml-reserved :of) (parse-sml-ty))))
                (push (list :spec-exception (sml-vid-token-name token) arg-type) specs)
