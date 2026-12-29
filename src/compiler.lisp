@@ -140,19 +140,26 @@ signature is unknown), and whether the list is complete."
                   (unless members-complete
                     (setf complete nil)))))))))))
 
+(defun name-table (names)
+  "An EQUAL hash table with NAMES as its keys."
+  (let ((table (make-hash-table :test #'equal)))
+    (dolist (name names table)
+      (setf (gethash name table) t))))
+
 (defun restrict-structure-members-to-signature (members sigexp)
   "MEMBERS of a structure ascribed SIGEXP, restricted to those it specifies."
   (multiple-value-bind (exports complete) (and sigexp (sml-signature-exports sigexp))
     (if (not complete)
         members
-        (remove-if-not
-         (lambda (member)
-           (or (member member exports :test #'string=)
-               (some (lambda (export)
-                       (and (char= (char export (1- (length export))) #\.)
-                            (string-prefix-p export member)))
-                     exports)))
-         members))))
+        (let ((exported (name-table exports))
+              (prefixes (remove-if-not (lambda (export)
+                                         (char= (char export (1- (length export))) #\.))
+                                       exports)))
+          (remove-if-not
+           (lambda (member)
+             (or (gethash member exported)
+                 (some (lambda (prefix) (string-prefix-p prefix member)) prefixes)))
+           members)))))
 
 (defun static-structure-members (dec)
   "The value members of structure declaration DEC according to the static
@@ -232,9 +239,8 @@ to what they are.)"
         (restrict-structure-members-to-signature members (getf (cdddr dec) :sigexp))
         ;; Exactly the members the elaborated (and possibly ascribed)
         ;; structure has.
-        (remove-if-not (lambda (name)
-                         (member name static-members :test #'string=))
-                       members))))
+        (let ((static-members (name-table static-members)))
+          (remove-if-not (lambda (name) (gethash name static-members)) members)))))
 
 (defun qualify-sml-name (prefix name)
   (if (and prefix (not (string= prefix "")))
@@ -3132,15 +3138,15 @@ calls it with the fields of its argument."
         (names (functor-scope-signature-names (getf (cddddr dec) :sigexp) dec)))
     (if (eq names :all)
         specs
-        (remove-if-not (lambda (spec) (member (first spec) names :test #'string=))
-                       specs))))
+        (let ((names (name-table names)))
+          (remove-if-not (lambda (spec) (gethash (first spec) names)) specs)))))
 
 (defun structure-application-members (dec)
   (mapcar #'first (structure-application-member-specs dec)))
 
 (defvar *functor-scope-constructors* nil
-  "While a functor body is compiled: the variable holding a datatype
-constructor -> a form for the tag of its values, which are conses (TAG .
+  "While a functor body is compiled: a table from the variable holding a
+datatype constructor to a form for the tag of its values, which are conses (TAG .
 ARGUMENT), or NIL when they may be flat: a datatype declared outside functors.")
 
 (defvar *functor-scope-exceptions* nil
@@ -3148,7 +3154,7 @@ ARGUMENT), or NIL when they may be flat: a datatype declared outside functors.")
 constructor -> whether it takes an argument.")
 
 (defvar *functor-scope-types* nil
-  "While a functor body is compiled: variable -> binding type.")
+  "While a functor body is compiled: a table from variables to binding types.")
 
 (defvar *functor-scope-instance-name* nil
   "While a functor body is compiled: the variable holding the qualified name
@@ -3261,15 +3267,18 @@ so far."
             collect (subseq name (length prefix)))))
 
 (defun functor-scope-constructor-tag (variable)
-  (and variable (cdr (assoc variable *functor-scope-constructors*))))
+  (and variable
+       *functor-scope-constructors*
+       (values (gethash variable *functor-scope-constructors*))))
 
 (defun functor-scope-constructor-status (variable)
   "Whether VARIABLE holds a constructor, for the member specs of a functor:
 T when its values are nullary or conses, :FLAT when they may be flat."
-  (let ((entry (assoc variable *functor-scope-constructors*)))
-    (cond ((null entry) nil)
-          ((null (cdr entry)) :flat)
-          (t (and (symbolp (cdr entry)) t)))))
+  (multiple-value-bind (tag presentp)
+      (and *functor-scope-constructors* (gethash variable *functor-scope-constructors*))
+    (cond ((not presentp) nil)
+          ((null tag) :flat)
+          (t (symbolp tag)))))
 
 (defun global-constructor-status (symbol)
   "FUNCTOR-SCOPE-CONSTRUCTOR-STATUS for the package's symbol SYMBOL."
@@ -3282,7 +3291,7 @@ T when its values are nullary or conses, :FLAT when they may be flat."
         (t :flat)))
 
 (defun functor-scope-variable-type (variable)
-  (or (cdr (assoc variable *functor-scope-types*)) :unknown))
+  (or (and *functor-scope-types* (gethash variable *functor-scope-types*)) :unknown))
 
 (defun functor-scope-structure (name)
   "The descriptor of the structure that long structure identifier NAME
@@ -3642,7 +3651,7 @@ CONTINUATION returns for the scope after them."
   (loop for (name . variable) in bindings
         for type = (functor-scope-binding-type dec name)
         do (note-functor-scope-variable variable)
-           (push (cons variable type) *functor-scope-types*)
+           (setf (gethash variable *functor-scope-types*) type)
            (when (exception-constructor-type-p type)
              (push (cons variable (payload-exception-type-p type))
                    *functor-scope-exceptions*))))
@@ -3744,16 +3753,15 @@ symbols named after the instance (SML-INSTANCE-CONSTRUCTOR-TAG)."
                                  (make-symbol (format nil "~A-TAG" name)))))
               (push `(,tag-variable ,tag) let-bindings)
               (push `(,variable (make-sml-instance-constructor ,tag-variable)) let-bindings)
-              (push (cons variable tag-variable) *functor-scope-constructors*)
-              (push (cons variable
-                          `(:fn ,(or (sml-type-ast->binding-type (getf (cddr ctor) :arg-type))
-                                     :unknown)
-                                ,(second dec)))
-                    *functor-scope-types*))
+              (setf (gethash variable *functor-scope-constructors*) tag-variable)
+              (setf (gethash variable *functor-scope-types*)
+                    `(:fn ,(or (sml-type-ast->binding-type (getf (cddr ctor) :arg-type))
+                               :unknown)
+                          ,(second dec))))
             (progn
               (push `(,variable ,tag) let-bindings)
-              (push (cons variable variable) *functor-scope-constructors*)
-              (push (cons variable (second dec)) *functor-scope-types*)))))
+              (setf (gethash variable *functor-scope-constructors*) variable)
+              (setf (gethash variable *functor-scope-types*) (second dec))))))
     (let ((form (with-functor-scope (scope)
                   (note-compiled-sml-declaration
                    dec
@@ -3910,11 +3918,10 @@ returns, and its members are bound when the body refers to them."
                                 (structure-value-form (second argument)))))
           (dolist (spec (structure-application-member-specs dec))
             (let ((variable (functor-value-member-variable value (first spec))))
-              (push (cons variable (second spec)) *functor-scope-types*)
+              (setf (gethash variable *functor-scope-types*) (second spec))
               (when (third spec)
-                (push (cons variable (and (eq (third spec) t)
-                                          (constructor-value-tag-form variable)))
-                      *functor-scope-constructors*))))
+                (setf (gethash variable *functor-scope-constructors*)
+                      (and (eq (third spec) t) (constructor-value-tag-form variable))))))
           (let ((body (funcall continuation
                                (functor-scope-bind-structure scope name
                                                              (list :value value "")))))
@@ -3972,9 +3979,9 @@ its argument to the value of the structure it builds (see above)."
   (let* ((functor-name (current-qualified-sml-name (second ast)))
          (argument (make-functor-value (make-symbol "ARGUMENT")))
          (instance-name (make-symbol "INSTANCE-NAME"))
-         (*functor-scope-constructors* nil)
+         (*functor-scope-constructors* (make-hash-table :test #'eq))
          (*functor-scope-exceptions* nil)
-         (*functor-scope-types* nil)
+         (*functor-scope-types* (make-hash-table :test #'eq))
          (*functor-scope-variables* (make-hash-table :test #'eq))
          (*functor-scope-tags* (make-hash-table :test #'eq))
          (*functor-scope-instance-name* instance-name)

@@ -582,8 +582,8 @@ which they can be made."
 
 (defun serve (id)
   "The process ID: do what the lines of its fifo say.  A number is the
-process to fork; (load NAME) loads what the theory's script needs; (prove
-NAME) runs it; both answer T or NIL."
+process to fork; (need NAME) loads the module; (load NAME) loads what the
+theory's script needs; (prove NAME) runs it; they answer T or NIL."
   (with-open-file (in (fifo id "in"))
     (with-open-file (out (fifo id "out") :direction :output :if-exists :append)
       (loop
@@ -597,10 +597,11 @@ NAME) runs it; both answer T or NIL."
                 (when (eq operation 'quit)
                   (sb-ext:exit :code 0 :abort t))
                 (print (handler-case
-                           (let ((script (script-of name)))
-                             (if (eq operation 'load)
-                                 (progn (load-for-script script) t)
-                                 (run-script script (translated (patched script)))))
+                           (ecase operation
+                             (need (need name) t)
+                             (load (load-for-script (script-of name)) t)
+                             (prove (let ((script (script-of name)))
+                                      (run-script script (translated (patched script))))))
                          (error (condition)
                            (note "~A: ~A" name condition)
                            nil))
@@ -611,47 +612,72 @@ NAME) runs it; both answer T or NIL."
   (and (<= (hash-table-count a) (hash-table-count b))
        (loop for key being the hash-keys of a always (nth-value 1 (gethash key b)))))
 
-(defun make-theories (names &key (processes 6))
+(defun ask (process operation name)
+  (tell process "(~A ~S)" operation name)
+  (read (process-out process) nil nil))
+
+(defparameter *stages* '("numLib" "pred_setLib" "listLib" "bossLib" "intLib" "wordsLib" "realLib")
+  "Modules that many scripts need: a process that has loaded one of them and
+what it needs is kept.")
+
+(defun make-theories (names &key (processes 4))
   "Make the theories that the modules NAMES need, each in a process that has
 loaded what its script mentions and no more; the theories that could not be
-made.  Up to PROCESSES processes wait to be forked."
+made.  Up to PROCESSES processes, and one for each of *STAGES*, wait to be
+forked."
   (index-sources)
   (let* ((id 0)
          (first (let ((process (fork-process nil 0)))
                   (setf (process-loaded process) (copy-table *loaded*))
                   process))
+         (stages (loop for name in *stages* collect (cons name nil)))
          (waiting nil) (failed nil))
-    (dolist (name (theories-to-make names))
-      (let* ((script (script-of name))
-             (loaded nil)
-             (missing (let ((*planned-theories* nil))
-                        (setf loaded (planning (load-for-script script)))
-                        *planned-theories*)))
-        (if missing
-            (progn (note "~A needs ~{~A~^, ~}, which failed" name missing)
-                   (push name failed))
-            (let* ((from (or (first (sort (remove-if-not (lambda (process)
-                                                           (subtable-p (process-loaded process) loaded))
-                                                         waiting)
-                                          #'> :key (lambda (process)
-                                                     (hash-table-count (process-loaded process)))))
-                             first))
-                   (process (fork-process from (incf id))))
-              (setf (process-loaded process) loaded)
-              (note "~A: ~D files, ~D of them from process ~D" name (hash-table-count loaded)
-                    (hash-table-count (process-loaded from)) (process-id from))
-              (flet ((ask (operation)
-                       (tell process "(~A ~S)" operation name)
-                       (read (process-out process) nil nil)))
-                (unless (and (ask "load") (ask "prove") (theory-made-p name))
-                  (note "FAILED ~A" name)
-                  (push name failed)))
-              ;; The one used last comes first.
-              (setf waiting (cons process (if (eq from first) waiting (cons from (remove from waiting)))))
-              (when (> (length waiting) processes)
-                (let ((old (first (last waiting))))
-                  (setf waiting (butlast waiting))
-                  (tell old "(quit)")
-                  (close (process-in old)) (close (process-out old))))))))
-    (dolist (process (cons first waiting)) (tell process "(quit)"))
+    (labels ((plan (function name)
+               ;; What would be loaded, and the theories that are missing.
+               (let* ((*planned-theories* nil)
+                      (loaded (planning (funcall function name))))
+                 (values loaded *planned-theories*)))
+             (best (loaded)
+               (let ((best first))
+                 (dolist (process (append waiting (remove nil (mapcar #'cdr stages))) best)
+                   (when (and (subtable-p (process-loaded process) loaded)
+                              (> (hash-table-count (process-loaded process))
+                                 (hash-table-count (process-loaded best))))
+                     (setf best process)))))
+             (start (loaded name operation)
+               ;; A new process that has loaded LOADED, or NIL.
+               (let* ((from (best loaded))
+                      (process (fork-process from (incf id))))
+                 (setf (process-loaded process) loaded)
+                 (note "~A: ~D files, ~D of them from process ~D" name (hash-table-count loaded)
+                       (hash-table-count (process-loaded from)) (process-id from))
+                 ;; The one used last comes first.
+                 (when (member from waiting)
+                   (setf waiting (cons from (remove from waiting))))
+                 (cond ((ask process operation name) process)
+                       (t (end process) nil))))
+             (end (process)
+               (tell process "(quit)")
+               (close (process-in process)) (close (process-out process))))
+      (dolist (name (theories-to-make names))
+        (multiple-value-bind (loaded missing)
+            (plan (lambda (name) (load-for-script (script-of name))) name)
+          (cond (missing
+                 (note "~A needs ~{~A~^, ~}, which failed" name missing)
+                 (push name failed))
+                (t
+                 (dolist (stage stages)
+                   (unless (cdr stage)
+                     (multiple-value-bind (stage-loaded missing) (plan #'need (car stage))
+                       (when (and (null missing) (subtable-p stage-loaded loaded))
+                         (setf (cdr stage) (start stage-loaded (car stage) "need"))))))
+                 (let ((process (start loaded name "load")))
+                   (unless (and process (ask process "prove" name) (theory-made-p name))
+                     (note "FAILED ~A" name)
+                     (push name failed))
+                   (when process (push process waiting)))
+                 (when (> (length waiting) processes)
+                   (end (first (last waiting)))
+                   (setf waiting (butlast waiting)))))))
+      (mapc #'end (cons first (append waiting (remove nil (mapcar #'cdr stages))))))
     (reverse failed)))
