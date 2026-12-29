@@ -12,7 +12,8 @@
     cl-sml-inspect-tests::cl-sml-inspect-suite
     cl-sml-semantics-tests::cl-sml-semantics-suite
     cl-sml-reader-tests::cl-sml-reader-suite
-    cl-sml-typecheck-tests::cl-sml-typecheck-suite))
+    cl-sml-typecheck-tests::cl-sml-typecheck-suite
+    cl-sml-project-tests::cl-sml-project-suite))
 
 (defun hamlet-present-p ()
   (probe-file (asdf:system-relative-pathname "cl-sml" "hamlet/hamlet.sml")))

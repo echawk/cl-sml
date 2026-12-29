@@ -52,6 +52,11 @@
     no longer shares `k` between calls.  Exceptions are fresh per
     evaluation; datatype constructors and the members a functor instance
     binds only at run time are still global (same tags each time).
+  - Extensions beyond the Definition that real programs need: or-patterns
+    `(p | q)` in rules and `fun` clauses, vector expressions `#[a, b]`,
+    `withtype` in signatures.  Not there: vector patterns `#[p, q]` (JonPRL),
+    `where S = T` for structures (abbot), or-patterns in `val`.  Nothing
+    checks that the alternatives of an or-pattern bind the same variables.
   - Known gap: in a functor's body, a structure declared by `let` that
     opens the functor's argument does not see its members ("unbound
     variable" when run).
@@ -113,9 +118,13 @@
     `IEEEReal.setRoundingMode` has only `TO_NEAREST` outside SBCL.
   - Compared name by name with the signatures in MLton's sources,
     2026-12-29: the required structures are complete.  Optional ones that
-    are missing: `Posix`, `Unix`, `Windows`, the sockets and network
-    databases, `Wide*`, `Real32*`, the odd sizes of `Int<N>` and `Word<N>`,
-    and the functors `StreamIO` and `ImperativeIO`.
+    are missing: `Posix` and `Socket` (only what `src/compat/` has), `Unix`,
+    `Windows`, the network databases, `Wide*`, `Real32*`, the sizes of
+    `Int<N>` and `Word<N>` other than 8, 16, 31, 32, 63 and 64, and the
+    functors `StreamIO` and `ImperativeIO`.
+  - `Word8Array.array`, `Word8Vector.vector` and the other monomorphic
+    sequences are the polymorphic types at their element, where the Basis
+    has abstract types: programs that confuse the two are accepted.
   - Since 2026-12-29: `LargeWord` is `Word64` and `SysWord` too;
     `PackWord<N>{Big,Little}` and `PackReal{Big,Little}`; all of `OS`
     (`OS.IO` has the structure but nothing to poll); `PrimIO`, readers and

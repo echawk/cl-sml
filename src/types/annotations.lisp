@@ -42,7 +42,11 @@ other integer, word and real types are named after their structures, e.g.
 SML-OVERLOADED-INSTANCE."
   (let ((var (find-if #'tvar-overload
                       (or (native-annotation node :instances table)
-                          (let ((type (native-annotation node :type table)))
+                          ;; A constant.  A variable without instances is
+                          ;; bound by a pattern, whatever its name.
+                          (let ((type (and (not (and (consp node)
+                                                     (member (car node) '(:var :op-var :ctor))))
+                                           (native-annotation node :type table))))
                             (and (tvar-p type) (list type)))))))
     (when var
       (let ((type (repr var)))

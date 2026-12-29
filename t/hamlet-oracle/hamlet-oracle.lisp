@@ -54,7 +54,10 @@ run; see ClSmlHamlet.initialFrom)."
         (call-capturing-hamlet-diagnostics
          (lambda ()
            (call-sml "ClSmlHamlet.initialFrom"
-                     (mapcar #'namestring (sml-basis-source-files basis-path)))))
+                     (mapcar #'namestring
+                             (cons (asdf:system-relative-pathname
+                                    "cl-sml/hamlet-oracle" "t/hamlet-oracle/primitive-types.sml")
+                                   (sml-basis-source-files basis-path))))))
       ;; HaMLet reports an error in a basis file and carries on without the
       ;; file, which would leave every program checked against a partial
       ;; basis.

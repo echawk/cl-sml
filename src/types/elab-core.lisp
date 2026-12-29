@@ -1061,10 +1061,9 @@ INSTANCE (see TYNAME-INSTANCE-NAME), or NIL if it is unbounded or not one."
          (unsigned (bits) (cons 0 (1- (ash 1 bits)))))
     (cond ((string= instance "int") (cons cl-sml::+sml-min-int+ cl-sml::+sml-max-int+))
           ((string= instance "word") (unsigned cl-sml::+sml-word-size+))
-          ((member instance '("int8" "int16" "int32" "int64") :test #'string=)
-           (signed (parse-integer instance :start 3)))
-          ((member instance '("word8" "word16" "word32" "word64") :test #'string=)
-           (unsigned (parse-integer instance :start 4))))))
+          ((cl-sml::sml-int-type-bits instance) (signed (cl-sml::sml-int-type-bits instance)))
+          ((cl-sml::sml-word-type-bits instance)
+           (unsigned (cl-sml::sml-word-type-bits instance))))))
 
 (defun check-literal-range (node type)
   "[Section 2.2, Appendix E.1] A special constant must denote a value of its type."

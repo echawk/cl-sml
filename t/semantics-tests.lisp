@@ -1904,3 +1904,67 @@ val ws = Word64ArraySlice.full (Word64Array.fromList [0w1, 0w2]); val _ = Word64
 val _ = p (Real64.toString 1.5 ^ Int.toString (valOf FixedInt.precision) ^ LargeWord.toString (LargeWordArray.sub (LargeWordArray.array (1, 0wxFF), 0)));
 val c = CharArray2.fromList [explode \"ab\", explode \"cd\"]; val _ = p (CharArray2.row (c, 1) ^ CharArray2.column (c, 0) ^ Bool.toString (c = c) ^ Bool.toString (m = RealArray2.array (0, 0, 1.0)));
 val _ = Array2.app Array2.RowMajor (fn x => p (Int.toString x)) (Array2.fromList [[1],[2]]);"))))
+
+(test sized-integers-overflow
+  ;; The overloaded operators check the size of the type they are used at.
+  (is (string= (lines "Overflow" "Overflow" "Overflow" "Overflow" "Overflow" "Overflow"
+                      "2147483646" "~4" "4611686018427387904" "Overflow" "Overflow" "127"
+                      "7FFFFFFF 0 7FFFFFFFFFFFFFFF 1073741823" "true true")
+               (run-sml
+   "fun t f = (print (Int32.toString (f ()) handle Overflow => \"Overflow\"); print \"\\n\");
+val max = valOf Int32.maxInt and min = valOf Int32.minInt;
+val () = (t (fn () => max + 1); t (fn () => min - 1); t (fn () => max * 2); t (fn () => ~ min); t (fn () => abs min); t (fn () => min div ~1); t (fn () => max - 1); t (fn () => ~7 div 2));
+val () = print (Int64.toString (Int64.fromInt (valOf Int.maxInt) + 1) ^ \"\\n\");
+val () = print ((Int64.toString (valOf Int64.maxInt + 1) handle Overflow => \"Overflow\") ^ \"\\n\");
+fun sum l = Int8.toString (foldl op+ 0 l) handle Overflow => \"Overflow\";
+val () = print (sum [100, 28] ^ \"\\n\" ^ sum [100, 27] ^ \"\\n\");
+val () = print (String.concatWith \" \" [Word31.toString (0w0 - 0w1), Word31.toString (0wx40000000 * 0w2), Word63.toString (~ 0w1), Int31.toString (valOf Int31.maxInt)] ^ \"\\n\");
+val () = print (Bool.toString (~ 0w1 = (0wxFFFFFFFF : Word32.word)) ^ \" \" ^ Bool.toString (~ 0w1 = Word64.notb 0w0) ^ \"\\n\");"))))
+
+(test or-patterns
+  (is (string= (lines "1 2 0 30 40 ~1" "h*ll*" "69")
+               (run-sml
+   "datatype t = A of int | B of int | C | D of t * t;
+fun f (A n | B n) = n | f C = 0 | f (D ((A x | B x), (C | D _))) = x * 10 | f (D _) = ~1;
+val () = print (String.concatWith \" \" (map (Int.toString o f) [A 1, B 2, C, D (B 3, C), D (A 4, D (C, C)), D (C, C)]) ^ \"\\n\");
+val () = print (String.map (fn (#\"a\" | #\"e\" | #\"o\") => #\"*\" | c => c) \"hello\\n\");
+val g = fn {x = (1 | 2), y} => y + 1 | {x, y = (3 | 4) : int} => x | _ => 0;
+val () = print (Int.toString (g {x=2,y=5}) ^ Int.toString (g {x=9,y=4}) ^ \"\\n\");"))))
+
+(test vector-expressions-and-withtype-in-signatures
+  (is (string= (lines "6" "7")
+               (run-sml
+   "val () = print (Int.toString (Vector.foldl op+ 0 #[1, 2, 3] + Vector.length #[]) ^ \"\\n\");
+structure S :> sig datatype t = L of p | N withtype p = t * int val f : p -> int end =
+struct datatype t = L of p | N withtype p = t * int fun f (L p, n) = n + f p | f (N, n) = n end;
+val () = print (Int.toString (S.f (S.L (S.N, 3), 4)) ^ \"\\n\");"))))
+
+(test variables-named-like-overloaded-identifiers
+  (is (string= (lines "3")
+               (run-sml
+   "structure C = struct fun next {abs, line} = {abs = abs + 1, line = line} end;
+val {abs = n, ...} = C.next {abs = 2, line = 1};
+val () = print (Int.toString n ^ \"\\n\");"))))
+
+(test structures-an-open-brings-into-a-functor-body
+  (is (string= (lines "7" "7")
+               (run-sml
+   "signature G = sig val from : string -> int val next : int -> int end;
+structure Q = struct structure Gen = struct fun from s = size s fun next x = x + 1 end end;
+functor Use (include G val z : int) = struct val r = next z end;
+functor F (I : sig val z : int end) = struct open Q I structure U = Use (open Gen val z = z) val r = U.r + Gen.from \"ab\" end;
+functor F2 (I : sig val z : int end) = struct local open Q in structure U = Use (open Gen val z = I.z) val r = U.r + Gen.from \"ab\" end end;
+structure R = F (struct val z = 4 end); structure R2 = F2 (struct val z = 4 end);
+val () = print (Int.toString R.r ^ \"\\n\" ^ Int.toString R2.r ^ \"\\n\");"))))
+
+(test replication-of-local-datatypes
+  (is (string= (lines "4 3 z" "1" "1")
+               (run-sml
+   "local datatype p = One of int | Z in structure S = struct datatype q = datatype p val x = One 3 val y = Z end end;
+fun show (S.One n) = Int.toString n | show S.Z = \"z\";
+val () = print (show (S.One 4) ^ \" \" ^ show S.x ^ \" \" ^ show S.y ^ \"\\n\");
+functor F (datatype p = One of int | Z val mk : int -> p) = struct fun g n = case mk n of One k => k | Z => 0 end;
+local datatype p = One of int | Z in structure A = F (datatype p = datatype p val mk = One) end;
+val () = print (Int.toString (A.g 1) ^ \"\\n\");
+structure B = let datatype p = One of int | Z in F (datatype p = datatype p val mk = One) end;
+val () = print (Int.toString (B.g 1) ^ \"\\n\");"))))

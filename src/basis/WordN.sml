@@ -1,12 +1,12 @@
 (*
- * cl-sml: Standard ML Basis Library, structures Word64, Word32 and Word16
+ * cl-sml: Standard ML Basis Library, structures Word64, Word63,
+ * Word32, Word31 and Word16
  * (not part of HaMLet's basis).
  *
  * Notes:
  * - The values are the run time's integers; the structures' operations
- *   reduce modulo 2^wordSize.  The overloaded operators (+ etc.) only
- *   apply to them unchecked (HaMLet's overloading classes do not include
- *   them), and then do not reduce.
+ *   and the
+ *   overloaded operators (+ etc.) at their types reduce modulo 2^wordSize.
  * - LargeWord is Word64 (LargeWord.sml).
  *)
 
@@ -231,4 +231,111 @@ struct
   val op>           = op> : word * word -> bool
   val op>=          = op>= : word * word -> bool
 end;
+
+structure Word63 :> WORD =
+struct
+  type word         = Word.word (* the run time's integers, below 2^32 *)
+
+  val wordSize      = 32
+
+  val toLarge       = use{b = "Word63.toLarge"} : word -> LargeWord.word
+  val toLargeX      = use{b = "Word63.toLargeX"} : word -> LargeWord.word
+  val fromLarge     = use{b = "Word63.fromLarge"} : LargeWord.word -> word
+  val toLargeWord   = toLarge
+  val toLargeWordX  = toLargeX
+  val fromLargeWord = fromLarge
+  val toInt         = use{b = "Word63.toInt"} : word -> Int.int
+  val toIntX        = use{b = "Word63.toIntX"} : word -> Int.int
+  val fromInt       = use{b = "Word63.fromInt"} : Int.int -> word
+  val toLargeInt    = use{b = "Word63.toLargeInt"} : word -> LargeInt.int
+  val toLargeIntX   = use{b = "Word63.toLargeIntX"} : word -> LargeInt.int
+  val fromLargeInt  = use{b = "Word63.fromLargeInt"} : LargeInt.int -> word
+  val fromIntInf    = use{b = "Word63.fromIntInf"} : IntInf.int -> word
+
+  val notb          = use{b = "Word63.notb"} : word -> word
+  val orb           = use{b = "Word63.orb"} : word * word -> word
+  val xorb          = use{b = "Word63.xorb"} : word * word -> word
+  val andb          = use{b = "Word63.andb"} : word * word -> word
+  val <<            = use{b = "Word63.<<"} : word * Word.word -> word
+  val >>            = use{b = "Word63.>>"} : word * Word.word -> word
+  val ~>>           = use{b = "Word63.~>>"} : word * Word.word -> word
+  val op+           = use{b = "Word63.+"} : word * word -> word
+  val op-           = use{b = "Word63.-"} : word * word -> word
+  val op*           = use{b = "Word63.*"} : word * word -> word
+  val op div        = use{b = "Word63.div"} : word * word -> word
+  val op mod        = use{b = "Word63.mod"} : word * word -> word
+  fun ~w            = fromInt 0 - w
+
+  fun compare(i : word, j) =
+      if i < j then LESS else if i = j then EQUAL else GREATER
+  fun min(i : word, j) = if i < j then i else j
+  fun max(i : word, j) = if i > j then i else j
+
+  val fmt           = use{b = "Word63.fmt"} : StringCvt.radix -> word -> string
+  val toString      = fmt StringCvt.HEX
+  fun scan radix getc src =
+      case WordScan.scan radix getc src of
+        SOME(i, src') => SOME(fromIntInf i, src')
+      | NONE => NONE
+  val fromString    = StringCvt.scanString(scan StringCvt.HEX)
+
+  val op<           = op< : word * word -> bool
+  val op<=          = op<= : word * word -> bool
+  val op>           = op> : word * word -> bool
+  val op>=          = op>= : word * word -> bool
+end;
+
+structure Word31 :> WORD =
+struct
+  type word         = Word.word (* the run time's integers, below 2^32 *)
+
+  val wordSize      = 32
+
+  val toLarge       = use{b = "Word31.toLarge"} : word -> LargeWord.word
+  val toLargeX      = use{b = "Word31.toLargeX"} : word -> LargeWord.word
+  val fromLarge     = use{b = "Word31.fromLarge"} : LargeWord.word -> word
+  val toLargeWord   = toLarge
+  val toLargeWordX  = toLargeX
+  val fromLargeWord = fromLarge
+  val toInt         = use{b = "Word31.toInt"} : word -> Int.int
+  val toIntX        = use{b = "Word31.toIntX"} : word -> Int.int
+  val fromInt       = use{b = "Word31.fromInt"} : Int.int -> word
+  val toLargeInt    = use{b = "Word31.toLargeInt"} : word -> LargeInt.int
+  val toLargeIntX   = use{b = "Word31.toLargeIntX"} : word -> LargeInt.int
+  val fromLargeInt  = use{b = "Word31.fromLargeInt"} : LargeInt.int -> word
+  val fromIntInf    = use{b = "Word31.fromIntInf"} : IntInf.int -> word
+
+  val notb          = use{b = "Word31.notb"} : word -> word
+  val orb           = use{b = "Word31.orb"} : word * word -> word
+  val xorb          = use{b = "Word31.xorb"} : word * word -> word
+  val andb          = use{b = "Word31.andb"} : word * word -> word
+  val <<            = use{b = "Word31.<<"} : word * Word.word -> word
+  val >>            = use{b = "Word31.>>"} : word * Word.word -> word
+  val ~>>           = use{b = "Word31.~>>"} : word * Word.word -> word
+  val op+           = use{b = "Word31.+"} : word * word -> word
+  val op-           = use{b = "Word31.-"} : word * word -> word
+  val op*           = use{b = "Word31.*"} : word * word -> word
+  val op div        = use{b = "Word31.div"} : word * word -> word
+  val op mod        = use{b = "Word31.mod"} : word * word -> word
+  fun ~w            = fromInt 0 - w
+
+  fun compare(i : word, j) =
+      if i < j then LESS else if i = j then EQUAL else GREATER
+  fun min(i : word, j) = if i < j then i else j
+  fun max(i : word, j) = if i > j then i else j
+
+  val fmt           = use{b = "Word31.fmt"} : StringCvt.radix -> word -> string
+  val toString      = fmt StringCvt.HEX
+  fun scan radix getc src =
+      case WordScan.scan radix getc src of
+        SOME(i, src') => SOME(fromIntInf i, src')
+      | NONE => NONE
+  val fromString    = StringCvt.scanString(scan StringCvt.HEX)
+
+  val op<           = op< : word * word -> bool
+  val op<=          = op<= : word * word -> bool
+  val op>           = op> : word * word -> bool
+  val op>=          = op>= : word * word -> bool
+end;
+
 end;

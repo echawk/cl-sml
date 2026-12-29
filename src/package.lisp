@@ -23,6 +23,14 @@
            #:compile-sml-file
            #:emit-sml-file
            #:load-sml-file
+           #:load-sml-project
+           #:sml-project-items
+           #:*sml-path-variables*
+           #:*sml-library-files*
+           #:*sml-nj-library-directory*
+           #:*sml-cm-symbols*
+           #:*sml-ml-lex-directory*
+           #:*sml-generated-directory*
            #:sml-value
            #:sml-function
            #:with-sml-package

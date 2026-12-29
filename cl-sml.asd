@@ -37,6 +37,7 @@
                (:file "ir")
                (:file "inspect")
                (:file "reader")
+               (:file "project")
                ;; The native checker (docs/DESIGN-TYPECHECKER.md).
                (:module "types"
                 :serial t
@@ -71,7 +72,8 @@
   :pathname "t/hamlet-oracle/"
   :components ((:file "hamlet-oracle")
                ;; SML source the oracle loads into HaMLet at run time.
-               (:static-file "hamlet-check.sml")))
+               (:static-file "hamlet-check.sml")
+               (:static-file "primitive-types.sml")))
 
 ;;; The HaMLet suite runs only when the hamlet/ submodule is present.
 (asdf:defsystem #:cl-sml/tests
@@ -88,6 +90,7 @@
                (:file "semantics-tests")
                (:file "reader-tests")
                (:file "typecheck-tests")
+               (:file "project-tests")
                (:file "run"))
   :perform (test-op (operation component)
              (declare (ignore operation component))

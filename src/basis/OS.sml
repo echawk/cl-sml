@@ -6,7 +6,7 @@
  * Note: Incomplete.
  *)
 
-structure OS :> OS =
+structure OS :> OS where type IO.iodesc = OS.IO.iodesc =
 struct
   open OS
 

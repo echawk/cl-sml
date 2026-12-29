@@ -14,22 +14,18 @@ LunarML collections (`t/realworld/`).
 
 - **A build file reader.**  Most programs come with a CM file (SML/NJ's
   Compilation Manager), an MLB file (MLton, the ML Kit), or both.  cl-sml
-  has only `use` and `load-sml-file`, so it needs a loader for MLB files
-  (load in the order given, `local`, `open`, `basis`) and one for CM files,
-  which leave the order to the compiler.  This is the first thing to add:
-  nearly every program here needs it.
+  reads both now ([PROJECTS.md](PROJECTS.md)).
 - **ml-lex and ml-yacc.**  About 20 programs have grammars.  HOL's copies of
-  both tools run in cl-sml and make HOL's own lexers and parser, so the
-  tools are there; the loaders have to call them.
+  both tools run in cl-sml, and the build file reader calls them.
 - **`Posix`, `Unix`, `OS.IO`, sockets.**  The larger programs mention them,
-  often in one file only (starting a process, a time stamp).  cl-sml has
-  no `Posix` or `Unix` structure yet, and no sockets.
+  often in one file only (starting a process, a time stamp).  `src/compat/`
+  has a part of `Posix`, and enough of `Socket` for programs to load.
 - **`PrimIO`, `TextPrimIO`, `BinPrimIO`.**  cmlib, the ML Kit and MLton's
-  sources.  Required by the Basis Library, and missing.
+  sources.  Required by the Basis Library, and there since the survey.
 - **Extensions of the language.**  Vector expressions `#[...]` (Successor
   ML, SML/NJ, MLton) in eleven programs, `callcc` (SML/NJ, MLton) in
-  eight, foreign functions in the largest.  cl-sml has none of them in
-  its standard mode; the first is a small change to the parser.
+  eight, foreign functions in the largest.  cl-sml has the first, or-patterns
+  and `withtype` in signatures, and a `callcc` that can only escape.
 - **One compiler only.**  Isabelle and CakeML's proofs need Poly/ML and its
   threads; quantomatic is written for it too.  Large programs usually hide
   the compiler behind one structure with a version for each (metis,
@@ -50,6 +46,34 @@ LunarML collections (`t/realworld/`).
 7. **opentheory**, which is close to HOL4's own proof format.
 8. **Compilers:** the ML Kit and MLton itself, compiled by cl-sml.  A long
    way off, and the strongest test of conformance there is.
+
+## What runs
+
+On 2026-12-29, on SBCL 2.6 (x86-64), from their own build files.  Where the
+result says "loads", every file compiles and its top level runs, and nothing
+else was tried.
+
+| Program | Files | Result |
+|---|--:|---|
+| twelf | 338 | passes its regression list (`TEST/regression.txt`): 29 configurations, each checked twice |
+| qcheck | 154 | its tests run; those of `Int<N>`, `Bool` and `Char` pass.  `String/from-to`, `String/invalid` and `Date/from-to` fail because they expect what the Basis Library does not say (`fromString` stops at a character it cannot read; `Date.toString` writes days as `04`) |
+| smlfmt | 1,993 | formats a small file as it should |
+| initool, smlpkg | 3, 22 | run; one command of initool tried |
+| parcom | 198 | its three examples give the expected results |
+| cmlib | 190 | loads |
+| sml-typed-abts | 217 | loads (its `example` needs a structure that is not in the repository) |
+| celf, mixml, miniprl, cmtool, interactive-lp, sequents, smackage | 14 to 239 | load; the last four with cmlib's current version |
+| TaPL-SML (nine programs), hm, commandry, aplcompile, apltail, sml-lib's `algo` | 2 to 53 | load |
+
+What stops the others, as far as looked into:
+
+- **vector patterns** `#[p, q]`: JonPRL.
+- **`where S = T`** for structures: abbot.
+- **SML/NJ's compiler as a library**: MLPolyR, athena, smlformat.
+- **files that are not in the repository**: interim, cluttex, timl, urweb,
+  tiger, seqmod.  sml-cidre's CM file is out of date.
+- **not looked into yet**: sml-redprl, ponyo, modern-compiler, metis,
+  opentheory, wpp, ml-mukanren (no build file), and the compilers.
 
 ## The programs
 

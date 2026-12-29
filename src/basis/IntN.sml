@@ -1,12 +1,12 @@
 (*
- * cl-sml: Standard ML Basis Library, structures Int64, Int32, Int16 and Int8
+ * cl-sml: Standard ML Basis Library, structures Int64, Int63, Int32,
+ * Int31, Int16 and Int8
  * (not part of HaMLet's basis).
  *
  * Notes:
- * - The values are the run time's integers; the structures' operations
- *   raise Overflow outside their ranges.  The overloaded operators (+ etc.)
- *   only apply to them unchecked (HaMLet's overloading classes do not
- *   include them), and then check Int's range, not theirs.
+ * - The values are the run time's integers; the structures' operations and
+ *   the overloaded operators (+ etc.) at their types raise Overflow outside
+ *   their ranges.
  * - LargeInt is IntInf.
  *)
 
@@ -173,6 +173,94 @@ struct
   fun sameSign(i, j) = sign i = sign j
 
   val fmt           = use{b = "Int8.fmt"} : StringCvt.radix -> int -> string
+  val toString      = fmt StringCvt.DEC
+  fun scan radix getc src =
+      case IntInf.scan radix getc src of
+        SOME(i, src') => SOME(fromIntInf i, src')
+      | NONE => NONE
+  val fromString    = StringCvt.scanString(scan StringCvt.DEC)
+
+  val op<           = op< : int * int -> bool
+  val op<=          = op<= : int * int -> bool
+  val op>           = op> : int * int -> bool
+  val op>=          = op>= : int * int -> bool
+end;
+
+structure Int63 :> INTEGER =
+struct
+  type int          = Int.int (* the run time's integers, in 32 bits *)
+
+  val precision     = use{b = "Int63.precision"} () : Int.int option
+  val minInt        = use{b = "Int63.minInt"} () : int option
+  val maxInt        = use{b = "Int63.maxInt"} () : int option
+
+  val toLarge       = use{b = "Int63.toLarge"} : int -> LargeInt.int
+  val fromLarge     = use{b = "Int63.fromLarge"} : LargeInt.int -> int
+  val toInt         = use{b = "Int63.toInt"} : int -> Int.int
+  val fromInt       = use{b = "Int63.fromInt"} : Int.int -> int
+  val fromIntInf    = use{b = "Int63.fromLarge"} : IntInf.int -> int
+
+  val ~             = use{b = "Int63.~"} : int -> int
+  val abs           = use{b = "Int63.abs"} : int -> int
+  val op+           = use{b = "Int63.+"} : int * int -> int
+  val op-           = use{b = "Int63.-"} : int * int -> int
+  val op*           = use{b = "Int63.*"} : int * int -> int
+  val op div        = use{b = "Int63.div"} : int * int -> int
+  val op mod        = use{b = "Int63.mod"} : int * int -> int
+  val quot          = use{b = "Int63.quot"} : int * int -> int
+  val rem           = use{b = "Int63.rem"} : int * int -> int
+
+  fun compare(i, j) = if i < j then LESS else if i = j then EQUAL else GREATER
+  fun min(i, j)     = if i < j then i else j
+  fun max(i, j)     = if i > j then i else j
+  fun sign i        = if i < 0 then ~1 else if i > 0 then 1 else 0
+  fun sameSign(i, j) = sign i = sign j
+
+  val fmt           = use{b = "Int63.fmt"} : StringCvt.radix -> int -> string
+  val toString      = fmt StringCvt.DEC
+  fun scan radix getc src =
+      case IntInf.scan radix getc src of
+        SOME(i, src') => SOME(fromIntInf i, src')
+      | NONE => NONE
+  val fromString    = StringCvt.scanString(scan StringCvt.DEC)
+
+  val op<           = op< : int * int -> bool
+  val op<=          = op<= : int * int -> bool
+  val op>           = op> : int * int -> bool
+  val op>=          = op>= : int * int -> bool
+end;
+
+structure Int31 :> INTEGER =
+struct
+  type int          = Int.int (* the run time's integers, in 32 bits *)
+
+  val precision     = use{b = "Int31.precision"} () : Int.int option
+  val minInt        = use{b = "Int31.minInt"} () : int option
+  val maxInt        = use{b = "Int31.maxInt"} () : int option
+
+  val toLarge       = use{b = "Int31.toLarge"} : int -> LargeInt.int
+  val fromLarge     = use{b = "Int31.fromLarge"} : LargeInt.int -> int
+  val toInt         = use{b = "Int31.toInt"} : int -> Int.int
+  val fromInt       = use{b = "Int31.fromInt"} : Int.int -> int
+  val fromIntInf    = use{b = "Int31.fromLarge"} : IntInf.int -> int
+
+  val ~             = use{b = "Int31.~"} : int -> int
+  val abs           = use{b = "Int31.abs"} : int -> int
+  val op+           = use{b = "Int31.+"} : int * int -> int
+  val op-           = use{b = "Int31.-"} : int * int -> int
+  val op*           = use{b = "Int31.*"} : int * int -> int
+  val op div        = use{b = "Int31.div"} : int * int -> int
+  val op mod        = use{b = "Int31.mod"} : int * int -> int
+  val quot          = use{b = "Int31.quot"} : int * int -> int
+  val rem           = use{b = "Int31.rem"} : int * int -> int
+
+  fun compare(i, j) = if i < j then LESS else if i = j then EQUAL else GREATER
+  fun min(i, j)     = if i < j then i else j
+  fun max(i, j)     = if i > j then i else j
+  fun sign i        = if i < 0 then ~1 else if i > 0 then 1 else 0
+  fun sameSign(i, j) = sign i = sign j
+
+  val fmt           = use{b = "Int31.fmt"} : StringCvt.radix -> int -> string
   val toString      = fmt StringCvt.DEC
   fun scan radix getc src =
       case IntInf.scan radix getc src of

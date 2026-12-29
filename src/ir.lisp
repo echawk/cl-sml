@@ -1030,10 +1030,11 @@ follows case by case)."
       ;; looked up once.
       ((and *sml-local-workers* (sml-basis-primitive-use-name ast))
        (ir :prim type (list :basis-value (sml-basis-primitive-use-name ast)) nil))
-      ;; `~' applied to a word literal is modular negation.
+      ((ir-lower-overloaded ast local-exceptions lexical-env type))
+      ;; `~' applied to a word literal is modular negation, even without the
+      ;; static checker's word type.
       ((and (equal head '(:var "~")) (consp arg) (eq (car arg) :word))
        (ir :const (or type (ir-base-type "word")) (logand +sml-word-mask+ (- (second arg)))))
-      ((ir-lower-overloaded ast local-exceptions lexical-env type))
       ((ir-lower-equality ast local-exceptions lexical-env type))
       ((ir-lower-binary-primitive ast local-exceptions lexical-env type))
       ((and (consp head) (eq (car head) :selector))
@@ -1931,8 +1932,8 @@ when the tree would be too large."
 ;;;   (src/portability.lisp).  'a list: a list.
 ;;; - A ref is #(:ref value), a vector a simple-vector of its elements, a
 ;;;   tuple or record a simple-vector with its shape in slot 0; but an
-;;;   array's type is 'a ref vector ref (Array.sml), and an array of reals
-;;;   is a (simple-array double-float (*)), so arrays are not declared.
+;;;   array of reals is a (simple-array double-float (*)), so arrays are
+;;;   not declared.
 ;;; - A function is a CL function (constructors and exception constructors
 ;;;   used as values are closures too).
 ;;; - Not declared: words, whose values the Basis's untyped code may leave
@@ -1973,8 +1974,8 @@ In an inline template, whose types have lost their stamps
          ;; left open).
          (:record (and (second type) (not (third type)) 'simple-vector))
          (:con
-          ;; 'a ref vector ref is an array, which may be a real array (the
-          ;; Basis's vector is Vector.vector there, an abstract type).
+          ;; The Coalton Basis's array is 'a ref vector ref (src/coalton/
+          ;; Array.sml), and may be a real array.
           (and (not (and (ir-base-type-p type "ref")
                          (ir-type-named-p (third type) "vector")))
                (cdr (find-if (lambda (entry) (ir-base-type-p type (car entry)))

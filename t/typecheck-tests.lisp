@@ -611,3 +611,9 @@ val x = (raise A.X) handle B.Y => 0 | A.X => 1")))
       (cl-sml:load-sml-file (asdf:system-relative-pathname "cl-sml" "t/testdata/use-main.sml")
                             :package "SML.M3-USE-TEST")
     (is (= 42 (checked-value "used_main" (package-name package))))))
+
+(test arrays-are-not-refs-of-vectors
+  (is (rejects "val a : int array = ref (Vector.fromList [ref 1])"))
+  ;; Arrays admit equality whatever their elements do.
+  (is (not (rejects "val a = Array.array (1, 1.0) val b = a = a val c = Array.array (1, fn x => x + 1) = Array.array (1, fn x => x)")))
+  (is (not (rejects "val s : Text.Substring.substring = Substring.full \"a\""))))

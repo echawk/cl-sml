@@ -55,8 +55,8 @@ use "Position.sml";
 use "WORD-sig.sml";
 use "Word.sml";
 use "Word8.sml";
-use "IntN.sml";             (* cl-sml: Int64, Int32, Int16, Int8 *)
-use "WordN.sml";            (* cl-sml: Word64, Word32, Word16 *)
+use "IntN.sml";             (* cl-sml: Int64, Int63, Int32, Int31, Int16, Int8 *)
+use "WordN.sml";            (* cl-sml: Word64, Word63, Word32, Word31, Word16 *)
 use "LargeWord.sml";
 
 use "IEEE_REAL-sig.sml";

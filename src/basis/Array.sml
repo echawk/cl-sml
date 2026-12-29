@@ -3,20 +3,17 @@
  *
  * Standard ML Basis Library
  *
- * Note:
- * - We must keep the array type transparent in order to keep its
- *   special equality property.
- *
- * cl-sml: the type stays HaMLet's, 'a ref vector ref, for its equality,
- * but an array is the run time's (a simple-vector of its elements after
- * the marker :array; src/runtime.lisp), and the compiler opens sub, update
+ * cl-sml: the type is the type checker's own (src/types/initial.lisp), which
+ * admits equality whatever its parameter does.  An array is the run time's (a
+ * simple-vector of its elements after the marker :array; src/runtime.lisp),
+ * and the compiler opens sub, update
  * and length.  HaMLet's version, on refs, is src/coalton/Array.sml, which
  * the Coalton backend uses.
  *)
 
 structure Array : ARRAY =
 struct
-  type 'a array               = 'a ref vector ref
+  type 'a array               = 'a array
   type 'a vector              = 'a vector
 
   val maxLen                  = use{b = "Array.maxLen"} () : int

@@ -53,6 +53,7 @@ Requirements: SBCL (ECL and ABCL are also supported) and Quicklisp; the
 (ql:quickload :cl-sml)
 (cl-sml:repl)                         ; an SML REPL; :help lists its commands
 (cl-sml:load-sml-file #p"program.sml")
+(cl-sml:load-sml-project #p"program.mlb") ; or .cm: docs/PROJECTS.md
 ```
 
 `scripts/build-repl.sh` builds `./cl-sml`, an executable with the checker's
@@ -62,6 +63,7 @@ check, `CL_SML_HAMLET=1` one that checks with the HaMLet oracle):
 ```
 ./cl-sml                          # the REPL
 ./cl-sml --run program.sml        # load and run a file
+./cl-sml --run program.mlb a b    # or a program of many files, with arguments
 ./cl-sml --emit-lisp program.sml  # print the Lisp generated for a file
 ./cl-sml --time --run program.sml # also report the time of each phase
 ./cl-sml --unchecked --run program.sml  # plain mode

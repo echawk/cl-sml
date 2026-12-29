@@ -171,10 +171,16 @@ into scope to those of the replicated datatype."
                              ;; the replicated datatype may be the basis's.
                              (t (sml-visible-symbol source-name)))
           unless (and (not builtin) (eq source target))
-            collect (if (and (symbolp source) (not builtin))
-                        `(alias-sml-constructor ',target ',source)
-                        `(progn (defparameter ,target ,source)
-                                ,(compile-export-form (list target)))))))
+            collect (cond
+                      ((and (symbolp source) (not builtin) (null (symbol-package source)))
+                       ;; The constructor of a datatype in a `let' or `local'.
+                       `(alias-local-sml-constructor
+                         ',target ',(known-constructor-symbol-for-name name) ,source
+                         ,(string-trim " " (second dec))))
+                      ((and (symbolp source) (not builtin))
+                       `(alias-sml-constructor ',target ',source))
+                      (t `(progn (defparameter ,target ,source)
+                                 ,(compile-export-form (list target))))))))
 
 (defun compile-time-sml-env-symbol-shadowed-p (name)
   "Is built-in NAME rebound by a declaration of the program being compiled?"
@@ -2139,10 +2145,9 @@ name it is used at (\"int\", \"word\", \"word8\", \"real\", \"char\" or
         (values (second node) tyname)))))
 
 (defparameter *specialized-overloading-instances*
-  '("int" "intinf" "word" "word8" "word16" "word32" "word64" "real" "char" "string")
-  "The instances COMPILE-OVERLOADED-OPERATION specializes.  The other
-integer types (Int32.int, ...) take the generic operations, which check
-Int's range.")
+  '("int" "int8" "int16" "int31" "int32" "int63" "int64" "intinf"
+    "word" "word8" "word16" "word31" "word32" "word63" "word64" "real" "char" "string")
+  "The instances COMPILE-OVERLOADED-OPERATION specializes.")
 
 (defun masked-real-form-p (form)
   (and (consp form)
@@ -2159,8 +2164,8 @@ caller of this puts around the result."
   "Specialized CL for overloaded identifier NAME used at type TYNAME and
 applied to the compiled ARGS (one for unary, two for binary operators).
 Returns NIL for combinations without a specialization.  At \"intinf\"
-(IntInf.int) the operations are CL's, which never overflow.  Int
-operations raise Overflow (SML-INT-+), real ones are double-float
+(IntInf.int) the operations are CL's, which never overflow.  Int's and
+those of the integer types of other sizes raise Overflow, real ones are double-float
 arithmetic with IEEE results (no traps), and word ones wrap at the word
 type's size; the operands are declared (SML-DOUBLE, SML-WORD-OPERAND) so
 that SBCL compiles them as machine arithmetic."
@@ -2169,6 +2174,7 @@ that SBCL compiles them as machine arithmetic."
   (let* ((original-args args)
          (bits (sml-word-type-bits tyname))
          (int-p (string= tyname "int"))
+         (int-bits (sml-int-type-bits tyname))
          (real-p (string= tyname "real"))
          (comparison (cdr (assoc name '(("<" . <) (">" . >)
                                         ("<=" . <=) (">=" . >=))
@@ -2179,6 +2185,7 @@ that SBCL compiles them as machine arithmetic."
                      (t args))))
     (flet ((wrap (form)
              (cond (bits `(ldb (byte ,bits 0) ,form))
+                   (int-bits `(sml-int-of-size ,int-bits ,form))
                    ;; IEEE results (infinities, NaNs) rather than traps.
                    (real-p `(sml-ieee ,form))
                    (t form)))
@@ -2201,7 +2208,7 @@ that SBCL compiles them as machine arithmetic."
              ;; Negation and abs of a double never trap.
              ((and real-p (string= name "~")) `(- ,x))
              ((string= name "~") (wrap `(- ,x)))
-             ((and (string= name "abs") (not bits)) `(abs ,x)))))
+             ((and (string= name "abs") (not bits)) (if int-bits (wrap `(abs ,x)) `(abs ,x))))))
         ((/= (length args) 2) nil)
         (comparison
          (destructuring-bind (x y) args
@@ -2234,7 +2241,8 @@ that SBCL compiles them as machine arithmetic."
                  (wrap `(/ ,x ,y))))))
         ;; div and mod are not overloaded at real (Appendix E).
         (real-p nil)
-        ((string= name "div") `(,(if int-p 'sml-int-div 'sml-integer-div) ,@args))
+        ((string= name "div")
+         (if int-p `(sml-int-div ,@args) (wrap `(sml-integer-div ,@args))))
         ((string= name "mod") `(sml-int-mod ,@args)))))))
 
 (defun compile-overloaded-identifier-value (name tyname)
@@ -2400,14 +2408,13 @@ subexpressions go through COMPILE-EXPR."
                      ,(compile-expr (third ast) local-exceptions lexical-env)
                      ,(compile-expr (fourth ast) local-exceptions lexical-env))))
 
+    ((compile-overloaded-application ast local-exceptions lexical-env))
     ;; `~` applied to a word literal is modular negation.
     ((and (listp ast) (eq (car ast) :app)
           (equal (second ast) '(:var "~"))
           (consp (third ast))
           (eq (car (third ast)) :word))
      (logand +sml-word-mask+ (- (second (third ast)))))
-
-    ((compile-overloaded-application ast local-exceptions lexical-env))
     ((compile-equality-application ast local-exceptions lexical-env))
     ((compile-binary-primitive-application ast local-exceptions lexical-env))
 
@@ -3577,6 +3584,8 @@ symbols named after the instance (SML-INSTANCE-CONSTRUCTOR-TAG)."
           :symbol-env (append symbol-bindings (functor-scope-symbol-env scope))
           :constructor-env (append constructor-bindings
                                    (functor-scope-constructor-env scope))
+          :structures (append (functor-scope-substructures-of descriptor)
+                              (functor-scope-structures scope))
           :opened (cons descriptor (functor-scope-opened scope)))))))
 
 (defun compile-functor-scope-local (dec scope continuation)

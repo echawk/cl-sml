@@ -8,8 +8,8 @@ structure Text :> TEXT
   where type Char.char = Char.char
 (* redundant and illegal
   where type String.string = String.string
-  where type Substring.substring = Substring.substring
 *)
+  where type Substring.substring = Substring.substring
   where type CharVector.vector = CharVector.vector
   where type CharArray.array = CharArray.array
   where type CharVectorSlice.slice = CharVectorSlice.slice

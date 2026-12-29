@@ -18,6 +18,8 @@
 (defvar *t-ref* (make-tyname "ref" 1 :equality :ref :constructors '(("ref" . t))))
 (defvar *t-exn* (make-tyname "exn" 0 :equality nil))
 (defvar *t-vector* (make-tyname "vector" 1))
+;; Arrays, like references, admit equality whatever their elements are.
+(defvar *t-array* (make-tyname "array" 1 :equality :ref))
 (defvar *t-word8* (make-tyname "word8" 0))  ; as HaMLet names it
 ;; Set to the Basis's option once it is elaborated (for the relaxed value
 ;; restriction, which counts option as covariant).
@@ -132,6 +134,11 @@ Real (and so to their unions).  The defaults stay int, word and real."
                                   :c)))))
     (make-tystr (make-tyfcn params result) ve :datatype)))
 
+(defun unary-tystr (tyname)
+  "The type structure of the abstract type constructor TYNAME of one parameter."
+  (let ((a (make-rigid-tvar "'a" :level 0)))
+    (make-tystr (make-tyfcn (list a) (con-type tyname a)) nil :abstype)))
+
 (defun make-starting-env ()
   (let* ((datatypes
            (list (cons "bool" (datatype-tystr *t-bool* '(("true") ("false"))))
@@ -140,9 +147,8 @@ Real (and so to their unions).  The defaults stay int, word and real."
          (te (append
               datatypes
               (list (cons "unit" (make-tystr (make-tyfcn nil (unit-type)) nil))
-                    (cons "vector" (let ((a (make-rigid-tvar "'a" :level 0)))
-                                     (make-tystr (make-tyfcn (list a) (con-type *t-vector* a))
-                                                 nil :abstype))))
+                    (cons "vector" (unary-tystr *t-vector*))
+                    (cons "array" (unary-tystr *t-array*)))
               (loop for tyname in (list *t-int* *t-word* *t-real* *t-string* *t-char* *t-exn*)
                     collect (cons (tyname-name tyname)
                                   (make-tystr (make-tyfcn nil (con-type tyname)) nil

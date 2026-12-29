@@ -215,7 +215,8 @@ StaticEnv.isWellFormed)."
     (:spec-eqtype                       ; [Rule 70]
      (make-env nil (list (elab-typdesc (second spec) (third spec) t))))
     (:spec-datatype                     ; [Rules 71, 81, 82]
-     (values (elab-datatype c (list :datatype nil nil :datbinds (second spec)))))
+     (values (elab-datatype c (list :datatype nil nil :datbinds (second spec)
+                                    :withtype (third spec)))))
     (:spec-datatype-replication         ; [Rule 72]
      (let ((tystr (or (lookup-long-tycon c (third spec) spec)
                       (elab-error spec "cannot replicate unchecked type ~A" (third spec)))))

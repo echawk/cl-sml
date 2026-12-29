@@ -63,7 +63,8 @@
 ;;;           (:str-constraint strexp sigexp :opaque bool)  (:str-let decs strexp)
 ;;;   sigexp: (:sig specs)  (:sig-id name)  (:sig-where sigexp tyvars "longtycon" ty)
 ;;;   specs:  (:spec-val name ty)  (:spec-type tyvars name [ty])
-;;;           (:spec-eqtype tyvars name)  (:spec-datatype ((tyvars name ctor-defs)...))
+;;;           (:spec-eqtype tyvars name)  (:spec-datatype ((tyvars name ctor-defs)...)
+;;;                                    [((tyvars name ty)...)])   the second: withtype
 ;;;           (:spec-datatype-replication name "longtycon")
 ;;;           (:spec-exception name ty)  (:spec-structure name sigexp)
 ;;;           (:spec-include sigexp)  (:spec-sharing-type ("longtycon"...))
@@ -842,6 +843,54 @@ mixed without parentheses (Definition section 2.6)."
       (sml-parse-expected "a pattern"))
     (resolve-sml-infix (nreverse items) :pat)))
 
+;;; Or-patterns, `(pat | ... | pat)', are not in the Definition: SML/NJ and
+;;; Successor ML have them.  The parser replaces a rule by one rule for each
+;;; way to choose their alternatives, so nothing after it knows of them.
+
+(defvar *sml-or-pattern-token* nil
+  "The last or-pattern's token since a caller of the pattern parser last set
+this to NIL.")
+
+(defun sml-pattern-alternatives (pat)
+  "The patterns without or-patterns that PAT stands for, in order."
+  (cond
+    ((atom pat) (list pat))
+    ((eq (car pat) :pat-or) (mapcan #'sml-pattern-alternatives (rest pat)))
+    ((member (car pat) '(:pat-tuple :pat-cons :pat-as :pat-app))
+     (sml-same-pattern-alternatives
+      pat (mapcar (lambda (choice) (cons (car pat) choice))
+                  (sml-pattern-list-alternatives (rest pat)))))
+    ((eq (car pat) :pat-typed)
+     (sml-same-pattern-alternatives
+      pat (mapcar (lambda (choice) (list* :pat-typed choice (cddr pat)))
+                  (sml-pattern-alternatives (second pat)))))
+    ((eq (car pat) :pat-record)
+     (let ((fields (remove :record-rest (rest pat))))
+       (sml-same-pattern-alternatives
+        pat (mapcar (lambda (choice)
+                      `(:pat-record ,@(mapcar (lambda (field pat) (list (first field) pat))
+                                              fields choice)
+                                    ,@(and (member :record-rest pat) '(:record-rest))))
+                    (sml-pattern-list-alternatives (mapcar #'second fields))))))
+    (t (list pat))))
+
+(defun sml-same-pattern-alternatives (pat alternatives)
+  "ALTERNATIVES, or just PAT itself when there is only one; all of them are
+where PAT is."
+  (cond ((rest alternatives)
+         (dolist (alternative alternatives alternatives)
+           (when (sml-ast-position pat)
+             (note-sml-ast-position alternative (sml-ast-position pat)))))
+        (t (list pat))))
+
+(defun sml-pattern-list-alternatives (pats)
+  "The lists that take one alternative of each of PATS."
+  (if (null pats)
+      (list nil)
+      (let ((rests (sml-pattern-list-alternatives (rest pats))))
+        (loop for first in (sml-pattern-alternatives (first pats))
+              nconc (loop for rest in rests collect (cons first rest))))))
+
 (defun parse-sml-atpat-raw ()
   "An atomic pattern; an identifier is returned as (:%id name start)."
   (let ((token (next-sml-token)))
@@ -865,15 +914,23 @@ mixed without parentheses (Definition section 2.6)."
           (if (accept-sml-reserved :rparen)
               (list :pat-unit)
               (let ((first (parse-sml-pat)))
-                (if (accept-sml-reserved :comma)
-                    (let ((items (list first)))
-                      (loop do (push (parse-sml-pat) items)
-                            while (accept-sml-reserved :comma))
-                      (expect-sml-reserved :rparen)
-                      (cons :pat-tuple (nreverse items)))
-                    (progn
-                      (expect-sml-reserved :rparen)
-                      first)))))
+                (cond
+                  ((accept-sml-reserved :comma)
+                   (let ((items (list first)))
+                     (loop do (push (parse-sml-pat) items)
+                           while (accept-sml-reserved :comma))
+                     (expect-sml-reserved :rparen)
+                     (cons :pat-tuple (nreverse items))))
+                  ((at-sml-reserved-p :bar)
+                   (let ((items (list first)))
+                     (loop while (accept-sml-reserved :bar)
+                           do (push (parse-sml-pat) items))
+                     (expect-sml-reserved :rparen)
+                     (setf *sml-or-pattern-token* token)
+                     (cons :pat-or (nreverse items))))
+                  (t
+                   (expect-sml-reserved :rparen)
+                   first)))))
          (:lbracket
           (let ((items nil))
             (unless (at-sml-reserved-p :rbracket)
@@ -1004,9 +1061,12 @@ mixed without parentheses (Definition section 2.6)."
   "Rules `pat => exp' separated by `|'."
   (let ((rules nil))
     (loop
-      (let ((pat (parse-sml-pat)))
+      (setf *sml-or-pattern-token* nil)
+      (let* ((pat (parse-sml-pat))
+             (pats (if *sml-or-pattern-token* (sml-pattern-alternatives pat) (list pat))))
         (expect-sml-reserved :darrow)
-        (push (list pat (parse-sml-exp)) rules))
+        (let ((exp (parse-sml-exp)))
+          (dolist (pat pats) (push (list pat exp) rules))))
       (unless (accept-sml-reserved :bar)
         (return)))
     (nreverse rules)))
@@ -1057,7 +1117,16 @@ mixed without parentheses (Definition section 2.6)."
             (if fields
                 (cons :record (nreverse fields))
                 (list :unit))))
-         (:hash (list :selector (parse-sml-label)))
+         (:hash
+          (if (accept-sml-reserved :lbracket)
+              ;; A vector, `#[e, ...]', is SML/NJ's and Successor ML's.
+              (let ((items nil))
+                (unless (at-sml-reserved-p :rbracket)
+                  (loop do (push (parse-sml-exp) items)
+                        while (accept-sml-reserved :comma)))
+                (expect-sml-reserved :rbracket)
+                (list :app (list :var "ClSml.vector") (cons :list (nreverse items))))
+              (list :selector (parse-sml-label))))
          (:lparen
           (if (accept-sml-reserved :rparen)
               (list :unit)
@@ -1198,7 +1267,11 @@ environment outside the `val rec')."
       ;; `rec' may be repeated (Definition section 2.9: valbind ::= rec valbind).
       (loop while (accept-sml-reserved :rec)
             do (setf recursive t))
+      (setf *sml-or-pattern-token* nil)
       (let ((pat (parse-sml-pat)))
+        (when *sml-or-pattern-token*
+          (sml-parse-error-at *sml-or-pattern-token*
+                              "cl-sml takes an or-pattern only in a rule or a `fun' clause"))
         (expect-sml-reserved :equals)
         ;; The names `val rec' binds are variables in its expressions and
         ;; after it, even those that were constructors (rule 26).
@@ -1283,25 +1356,29 @@ parameter patterns (Definition section 2.6 and Appendix A)."
         (t (sml-parse-error-at head-token "expected a function name"))))))
 
 (defun parse-sml-fun-clause ()
+  "One clause, as a list of clauses (NAME PARAMETERS BODY TOKEN): several if
+the parameters have or-patterns."
   (let ((head-token (current-sml-token)))
+    (setf *sml-or-pattern-token* nil)
     (multiple-value-bind (name start params) (parse-sml-fun-head)
       (declare (ignore start))
-      (let ((result-type (and (accept-sml-reserved :colon) (parse-sml-ty))))
+      (let ((result-type (and (accept-sml-reserved :colon) (parse-sml-ty)))
+            (alternatives (if *sml-or-pattern-token*
+                              (sml-pattern-list-alternatives params)
+                              (list params))))
         (expect-sml-reserved :equals)
-        (let ((body (parse-sml-exp)))
-          (list name
-                params
-                (if result-type (list :typed body result-type) body)
-                head-token))))))
+        (let* ((exp (parse-sml-exp))
+               (body (if result-type (list :typed exp result-type) exp)))
+          (loop for params in alternatives
+                collect (list name params body head-token)))))))
 
 (defun parse-sml-fun-dec ()
   (let ((tyvars (parse-sml-tyvarseq))
         (functions nil))
     (loop
-      (let ((clauses (list (parse-sml-fun-clause))))
+      (let ((clauses (parse-sml-fun-clause)))
         (loop while (accept-sml-reserved :bar)
-              do (push (parse-sml-fun-clause) clauses))
-        (setf clauses (nreverse clauses))
+              do (setf clauses (append clauses (parse-sml-fun-clause))))
         (let ((name (first (first clauses)))
               (arity (length (second (first clauses)))))
           (dolist (clause (rest clauses))
@@ -1764,7 +1841,12 @@ into scope, when known.  Returns them as (status . name) pairs."
                      (push (list tyvars name constructors) datbinds)))
                  (unless (accept-sml-reserved :and)
                    (return)))
-               (push (list :spec-datatype (nreverse datbinds)) specs))))
+               ;; `withtype' in a signature is SML/NJ's and Successor ML's.
+               (let ((withtype (and (accept-sml-reserved :withtype) (parse-sml-typbind))))
+                 (dolist (binding withtype)
+                   (sml-scope-bind :tycons (second binding) :plain))
+                 (push `(:spec-datatype ,(nreverse datbinds) ,@(and withtype (list withtype)))
+                       specs)))))
         ((accept-sml-reserved :exception)
          (loop
            (accept-sml-reserved :op)

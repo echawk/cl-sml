@@ -492,10 +492,16 @@ small control stack the REPL runs on a thread with a large one."
 ;;; The cl-sml executable (see scripts/build-repl.sh).
 
 (defparameter *main-usage*
-  "Usage: cl-sml [--time] [--unchecked] [--run FILE.sml | --emit-lisp FILE.sml | --help]
+  "Usage: cl-sml [--time] [--unchecked] [--path NAME=DIR]...
+              [--run FILE [ARGUMENT...] | --emit-lisp FILE.sml | --help]
 
 Without --run or --emit-lisp, start the SML REPL (:help lists its commands).
-  --run FILE.sml        Load and run FILE.sml, then exit.
+  --run FILE            Load and run FILE, then exit.  FILE is an SML file, or
+                        the MLB file (.mlb) or CM file (.cm) of a program.
+                        CommandLine.arguments gives it the ARGUMENTs.
+  --path NAME=DIR       What $(NAME) in an MLB file, or $NAME in a CM file,
+                        stands for; NAMEs not given are looked up in the
+                        environment.  SMLNJ_LIB is the SML/NJ Library.
   --emit-lisp FILE.sml  Print the Common Lisp generated for FILE.sml, then exit.
   --time                Report how long each compilation phase takes.
   --unchecked           Compile without the static checker (plain mode).
@@ -521,10 +527,17 @@ and return the exit status."
                   (setf *sml-type-checker* nil))
                  ((member argument '("--help" "-h") :test #'string=)
                   (setf action (list :help)))
-                 ((and (member argument '("--run" "--emit-lisp") :test #'string=)
-                       arguments)
-                  (setf action (list (if (string= argument "--run") :run :emit)
-                                     (pop arguments))))
+                 ((and (string= argument "--path") arguments
+                       (position #\= (first arguments)))
+                  (let* ((setting (pop arguments)) (equals (position #\= setting)))
+                    (push (cons (subseq setting 0 equals) (subseq setting (1+ equals)))
+                          *sml-path-variables*)))
+                 ((and (string= argument "--run") arguments)
+                  (setf action (list :run (first arguments))
+                        *sml-command-line* arguments
+                        arguments nil))
+                 ((and (string= argument "--emit-lisp") arguments)
+                  (setf action (list :emit (pop arguments))))
                  (t
                   (format *error-output* "cl-sml: unexpected argument ~A~%~A"
                           argument *main-usage*)
@@ -533,7 +546,7 @@ and return the exit status."
              (ecase (first action)
                ((nil) (repl))
                (:help (write-string *main-usage*))
-               (:run (load-sml-file (second action))
+               (:run (load-sml-project (second action))
                 (sml-run-exit-actions))
                (:emit (write-sml-file-lisp (second action) *standard-output*)))))
       (handler-case

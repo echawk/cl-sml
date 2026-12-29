@@ -336,6 +336,20 @@ constructor names are unique within a datatype."
   (export (list target) (symbol-package target))
   target)
 
+(defun alias-local-sml-constructor (target tag value type-name)
+  "Make constructor symbol TARGET denote the constructor with VALUE and TAG of
+a datatype local to an expression or declaration; TYPE-NAME is the name of
+TARGET's datatype."
+  (forget-sml-binding-cell target)
+  (proclaim `(special ,target))
+  (setf (symbol-value target) value)
+  (register-sml-binding-type target (if (functionp value)
+                                        `(:fn :unknown ,type-name)
+                                        type-name))
+  (register-sml-constructor target tag)
+  (export (list target) (symbol-package target))
+  target)
+
 ;;; Structure values.  A functor is a function from the value of its
 ;;; argument structure to the value of the structure it builds (see
 ;;; COMPILE-FUNCTOR-DECLARATION): an SML-STRUCTURE, which maps member names
@@ -1362,8 +1376,23 @@ NIL if TYNAME is not a word type."
   (cond ((string= tyname "word") +sml-word-size+)
         ((string= tyname "word8") 8)
         ((string= tyname "word16") 16)
+        ((string= tyname "word31") 31)
         ((string= tyname "word32") 32)
+        ((string= tyname "word63") 63)
         ((string= tyname "word64") 64)))
+
+(defun sml-int-type-bits (tyname)
+  "The size in bits of TYNAME, an integer type other than Int.int and
+IntInf.int as named by the static checker, or NIL if it is not one."
+  (cdr (assoc tyname '(("int8" . 8) ("int16" . 16) ("int31" . 31) ("int32" . 32)
+                       ("int63" . 63) ("int64" . 64))
+              :test #'string=)))
+
+(defmacro sml-int-of-size (bits form)
+  "The value of FORM, or raise Overflow if it does not fit in BITS bits."
+  (let ((value (gensym "VALUE")))
+    `(let ((,value ,form))
+       (if (typep ,value '(signed-byte ,bits)) ,value (sml-int-overflow)))))
 
 (defun sml-word-from-int (bits value)
   (ldb (byte bits 0) value))
@@ -1774,9 +1803,8 @@ POSITION is the source offset of the match, when known."
 ;;; either, so every operation tests the representation, unless the
 ;;; compiler knows the element type is not real (SML-GENERIC-ARRAY-SUB).
 ;;; Like a ref (#(:ref value)), an array is equal only to itself
-;;; (SML-EQUAL).  Its type in the Basis is still 'a ref vector ref
-;;; (src/basis/Array.sml), for its equality.  The compiler opens SUB,
-;;; UPDATE and LENGTH (IR-EMIT-BASIS-PRIMITIVE).
+;;; (SML-EQUAL).  The compiler opens SUB, UPDATE and LENGTH
+;;; (IR-EMIT-BASIS-PRIMITIVE).
 
 (deftype sml-real-array () '(simple-array double-float (*)))
 
@@ -2912,13 +2940,19 @@ C's except that a 1 or ~1 to an infinite power is a NaN."
           (sml-nan)
           (coerce result 'double-float)))))
 
+(defvar *sml-command-line* nil
+  "The program's name and arguments, a list of strings that CommandLine gives
+the program, or NIL for the Lisp image's own.")
+
 (defun sml-command-line-name (unit)
   (declare (ignore unit))
-  (sml-encode-string (or (uiop:argv0) "cl-sml")))
+  (sml-encode-string (or (first *sml-command-line*) (uiop:argv0) "cl-sml")))
 
 (defun sml-command-line-arguments (unit)
   (declare (ignore unit))
-  (mapcar #'sml-encode-string (portable-command-line-arguments)))
+  (mapcar #'sml-encode-string (if *sml-command-line*
+                                  (rest *sml-command-line*)
+                                  (portable-command-line-arguments))))
 
 (defun sml-os-file-sys-is-dir (path)
   "OS.FileSys.isDir raises SysErr when there is nothing at PATH."
@@ -3092,7 +3126,7 @@ arithmetic (see SML-ARITHMETIC), so they reduce them modulo 2^BITS first."
 
 (defparameter *sml-word-structures*
   `(("Word" . ,+sml-word-size+) ("Word8" . 8)
-    ("Word64" . 64) ("Word32" . 32) ("Word16" . 16))
+    ("Word64" . 64) ("Word63" . 63) ("Word32" . 32) ("Word31" . 31) ("Word16" . 16))
   "The word structures whose primitives SML-WORD-PRIMITIVES makes.")
 
 (defun sml-integer-fmt (radix value)
@@ -3168,7 +3202,8 @@ is NIL; results beyond the range raise Overflow."
           (,(name "~>>") . ,(binary (lambda (x n) (ash x (- n))))))))))
 
 (defparameter *sml-integer-structures*
-  '(("IntInf") ("Int64" . 64) ("Int32" . 32) ("Int16" . 16) ("Int8" . 8))
+  '(("IntInf") ("Int64" . 64) ("Int63" . 63) ("Int32" . 32) ("Int31" . 31) ("Int16" . 16)
+    ("Int8" . 8))
   "The integer structures whose primitives SML-INTEGER-PRIMITIVES makes.")
 
 (defvar *sml-basis-extension-files* nil
