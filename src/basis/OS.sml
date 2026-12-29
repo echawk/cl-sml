@@ -34,7 +34,10 @@ struct
        ("pipe", "Broken pipe"), ("range", "Numerical result out of range"),
        ("rofs", "Read-only file system"), ("spipe", "Illegal seek"),
        ("srch", "No such process"), ("toobig", "Argument list too long"),
-       ("xdev", "Invalid cross-device link")]
+       ("xdev", "Invalid cross-device link"), ("badmsg", "Bad message"),
+       ("canceled", "Operation canceled"), ("dom", "Numerical argument out of domain"),
+       ("fault", "Bad address"), ("inprogress", "Operation now in progress"),
+       ("msgsize", "Message too long")]
 
   fun errorName e = e
   fun errorMsg e  =

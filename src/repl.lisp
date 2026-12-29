@@ -194,7 +194,7 @@ the indented continuation lines of long types."
      (mapcan #'repl-report-decl (third decl)))
     ((:structure :structure-app :structure-alias)
      (list (format nil "structure ~A" (second decl))))
-    ((:functor :signature :type)
+    ((:functor :functor-alias :signature :type)
      (list (format nil "~(~A~) ~A" (car decl) (second decl))))
     (:datatype-replication
      (list (format nil "datatype ~A" (second decl))))

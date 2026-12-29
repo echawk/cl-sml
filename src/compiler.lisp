@@ -702,6 +702,14 @@ or NIL when the representation of its values is not known."
   (or (known-constructor-symbol-for-name name)
       (canonical-sml-constructor-symbol (resolved-sml-symbol name lexical-env))))
 
+(defun list-cell-pattern-p (pat)
+  "Is PAT `List.:: (p, q)' or the like, which means p :: q?"
+  (and (eq (car pat) :pat-app)
+       (string= (second (second pat)) "::")
+       (consp (third pat))
+       (eq (car (third pat)) :pat-tuple)
+       (= (length (third pat)) 3)))
+
 (defun known-data-constructor-application-p (name lexical-env)
   (let ((lexical (lexical-symbol-for-name name lexical-env))
         (known (known-constructor-symbol-for-name name)))
@@ -2162,6 +2170,9 @@ Otherwise the fields are found by label (SML-RECORD-REF)."
                                               local-exceptions
                                               lexical-env))))
 
+    ((and (listp pat) (list-cell-pattern-p pat))
+     (compile-pat (cons :pat-cons (rest (third pat))) local-exceptions lexical-env))
+
     ((and (listp pat) (eq (car pat) :pat-app) (vector-pattern-length (second pat)))
      (let ((it (gensym "VECTOR")))
        `(guard1 ,it ,(vector-width-test it (vector-pattern-length (second pat)))
@@ -2183,6 +2194,10 @@ Otherwise the fields are found by label (SML-RECORD-REF)."
                         (ctor (constructor-symbol-for-name name lexical-env))
 	                (payload (compile-pat (third pat) local-exceptions lexical-env)))
 	           (cond
+                     ((string= name "::")
+                      ;; Applied to something else than a pair pattern.
+                      (let ((it (gensym "CELL")))
+                        `(guard1 ,it (consp ,it) (sml-tuple (car ,it) (cdr ,it)) ,payload)))
                      (tag
                       ;; A constructor of the functor body being compiled.
                       (let ((it (gensym "CTOR-VALUE")))
@@ -3049,6 +3064,11 @@ calls it with the fields of its argument."
      (compile-structure-application ast local-exceptions lexical-env))
     ((eq (car ast) :functor)
      (compile-functor-declaration ast local-exceptions lexical-env))
+    ((eq (car ast) :functor-alias)
+     (let ((name (current-qualified-sml-name (second ast))))
+       (when *sml-unit-functors*
+         (setf (gethash name *sml-unit-functors*) (compile-time-functor-member-specs (third ast))))
+       `(alias-sml-functor ,(target-sml-package-name) ,name ,(third ast))))
     ((eq (car ast) :structure)
      (let* ((module-name (qualified-structure-declaration-name ast))
             (members (structure-declaration-members ast))

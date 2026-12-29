@@ -159,6 +159,27 @@ val () = print (Byte.bytesToString (Posix.IO.readVec (fd, 5)) ^ \"\\n\")")
            (cl-sml::*sml-command-line* (list (uiop:native-namestring file) "x")))
       (is (string= (format nil "42abc5~%val r~%") (run-project file))))))
 
+(test mlb-files-hide-names
+  ;; The ML Kit's Edlib has a List of its own, for itself.
+  (with-files (directory
+               "lib.mlb" "local $(SML_LIB)/basis/basis.mlb list.sml f.sml in use.sml functor G = F end"
+               "list.sml" "structure List = struct fun length _ = 42 end
+structure Mine = struct val x = \"lib\" end signature S = sig val a : int end"
+               "f.sml" "functor F (X : S) = struct val y = \"lib\" val n = X.a + List.length [] end"
+               "use.sml" "structure Lib = struct val n = List.length [1] val x = Mine.x end
+signature LIB = S"
+               "mine.sml" "structure Mine = struct val x = \"main\" end signature S = sig val b : string end
+functor F (X : S) = struct val y = X.b end"
+               "main.sml" "structure A = F (val b = \"F\") structure B = G (val a = 1)
+structure C : LIB = struct val a = 7 end
+val () = app print [Int.toString (List.length [1, 2]), \" \", Int.toString Lib.n, \" \", Lib.x, Mine.x,
+  \" \", A.y, \" \", B.y, Int.toString B.n, Int.toString C.a, \"\\n\"]"
+               "main.mlb" "$(SML_LIB)/basis/basis.mlb mine.sml lib.mlb main.sml
+local basis B = bas local lib.mlb in structure L = Lib end end in open B structure Length = L end last.sml"
+               "last.sml" "val () = print (Int.toString Length.n ^ Mine.x ^ \"\\n\")")
+    (is (string= (format nil "2 42 libmain F lib437~%42main~%")
+                 (run-project (merge-pathnames "main.mlb" directory))))))
+
 (test processes-of-unix-and-posix
   ;; MLton calls the C compiler with them.
   (is (string= "     1	one

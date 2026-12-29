@@ -521,6 +521,16 @@ An element of NAMES may be (NAME . MEMBER), for MEMBER under the name NAME."
          when presentp
            collect (cons name value))))
 
+(defun alias-sml-functor (package-name name other)
+  "Make NAME another name of the functor OTHER."
+  (flet ((copy (table)
+           (setf (gethash (sml-module-key package-name name) table)
+                 (or (gethash (sml-module-key package-name other) table)
+                     (gethash (sml-module-key *sml-basis-package-name* other) table)))))
+    (copy *sml-functor-members*)
+    (copy *sml-functor-instantiators*)
+    name))
+
 (defun apply-sml-functor (package-name functor-name argument instance-name)
   "The structure that functor FUNCTOR-NAME builds from the structure value
 ARGUMENT.  INSTANCE-NAME, the qualified name of the structure being bound,

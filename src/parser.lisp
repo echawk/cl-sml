@@ -76,6 +76,7 @@
 ;;;     (:structure-alias name "longstrid" [...] :strexp e)
 ;;;     (:structure-app name funid arg-strexp [...] :strexp e)
 ;;;   (:signature name sigexp)
+;;;   (:functor-alias name other-functor)
 ;;;   (:functor name decs :param strid-or-nil :param-sigexp s :param-specs specs
 ;;;             :result-sigexp s :opaque bool :strexp body)
 ;;;
@@ -1954,6 +1955,12 @@ longstrid', also joined by `and'."
             (param nil)
             (param-sigexp nil)
             (param-specs nil))
+       (if (accept-sml-reserved :equals)
+        ;; `functor F = G', an extension of SML/NJ and of MLB files.
+        (let ((other (sml-token-value (expect-sml-alnum-id "a functor name"))))
+          (push (cons name (or (sml-scope-lookup :functors other) :unknown)) results)
+          (push (list :functor-alias name other) nodes))
+        (progn
         (expect-sml-reserved :lparen)
         (with-sml-scope ()
           (if (and (eq (sml-token-kind (current-sml-token)) :alnum)
@@ -1985,7 +1992,7 @@ longstrid', also joined by `and'."
                                  :result-sigexp ,result-sigexp
                                  :opaque ,(eq constraint :opaque)
                                  :strexp ,body)
-                      nodes))))))
+                      nodes))))))))
       (unless (accept-sml-reserved :and)
         (return)))
     (loop for (name . environment) in (reverse results)

@@ -44,8 +44,8 @@ LunarML collections (`t/realworld/`).
    check against, and in use.
 6. **Proof assistants:** JonPRL, sml-redprl, athena.
 7. **opentheory**, which is close to HOL4's own proof format.
-8. **Compilers:** the ML Kit and MLton itself, compiled by cl-sml.  A long
-   way off, and the strongest test of conformance there is.
+8. **Compilers:** the ML Kit and MLton itself, compiled by cl-sml, the
+   strongest test of conformance there is.
 
 ## What runs
 
@@ -61,6 +61,8 @@ else was tried.
 | opentheory | 1 | its test program prints the expected 593 lines; the tool makes a package repository and installs six theories |
 | JonPRL | 343 | all 14 commands of its `make test` succeed, the longest in 5 s |
 | sml-redprl | 317 | its `run-tests.sh` (57 proof files: 42 to accept, 15 to refuse) runs as expected with cmlib's current version; the slowest file takes 23 s. Loading needs a heap larger than SBCL's 4 GB (9 GB is enough) |
+| MLton 20241230 | 607 | compiles programs to native executables (see below) |
+| ML Kit | 249 | its Barry version, which writes SML (`src/Compiler/barry.mlb`) loads in 68 s and starts; it needs an installed basis library to do more, which was not tried |
 | qcheck | 154 | its tests run; those of `Int<N>`, `Bool` and `Char` pass.  `String/from-to`, `String/invalid` and `Date/from-to` fail because they expect what the Basis Library does not say (`fromString` stops at a character it cannot read; `Date.toString` writes days as `04`) |
 | smlfmt | 1,993 | formats a small file as it should |
 | wpp, ml-mukanren | 4, 1 | the examples in the sources give the results the comments say |
@@ -71,6 +73,29 @@ else was tried.
 | mixml, miniprl, cmtool, interactive-lp, sequents, smackage | 14 to 239 | load; the last four with cmlib's current version |
 | TaPL-SML (nine programs), hm, commandry, aplcompile, apltail, sml-lib's `algo` | 2 to 53 | load |
 
+### MLton, run by cl-sml
+
+MLton's sources load in about two and a half minutes into 2.5 GB.  They need
+three things of their own: the files that its Makefile makes from `.boot`
+files, the structure `MLton` of `lib/stubs/mlton-stubs/`, and a
+`MLton.Process` with `spawn` on top of `ClSml.Process.start` (three lines).
+With the run-time library that its `runtime/Makefile` builds, that MLton
+
+- compiles a one-line program and the parts of the Basis Library it uses in
+  22 s, calls the C compiler and the linker, and the executable runs;
+- compiles MLton's regression tests: of the 36 tried (every seventh), all
+  give the output that MLton's `.ok` files have;
+- compiles `mlyacc` (88 s) and `mllex` (60 s).  From MLton's own grammar and
+  lexer those write what is in MLton's sources, but for the prefix
+  `Pervasive.`, which its Makefile adds;
+- type-checks all of its own source in 7 minutes, with a control stack of
+  2 GB.  Compiling itself runs out of a heap of 10 GB while it simplifies
+  its first intermediate language; a machine with more memory might do it.
+
+It needed five corrections of cl-sml, all with tests: functors that a functor
+applies, constructors that a signature hides in a substructure, tags of
+constructors in large matches, `Real32`, and starting processes.
+
 What stops the others, as far as looked into:
 
 - **names that only SML/NJ has on top level** (`revAppend`): abbot.
@@ -79,7 +104,6 @@ What stops the others, as far as looked into:
   tiger, seqmod.  sml-cidre's CM file is out of date.
 - **`INetSock`** and `NetHostDB`: ponyo.  A lexer rule that ml-lex refuses:
   modern-compiler.
-- **not looked into yet**: the compilers.
 
 metis and opentheory have a Makefile that joins their sources with a script,
 `mlpp`.  Each has a file for Poly/ML, `PortablePolyml.sml`, in which

@@ -28,6 +28,27 @@ struct
     val errorMsg = OS.errorMsg
     val errorName = OS.errorName
     val syserror = OS.syserror
+    (* Their numbers are not known here. *)
+    fun toWord (_ : syserror) : SysWord.word = unsupported "Error.toWord"
+    fun fromWord (_ : SysWord.word) : syserror = unsupported "Error.fromWord"
+    local
+      fun e name = valOf (OS.syserror name)
+    in
+      val acces = e "acces" val again = e "again" val badf = e "badf" val busy = e "busy"
+      val child = e "child" val deadlk = e "deadlk" val exist = e "exist"
+      val fault = e "fault" val fbig = e "fbig" val inprogress = e "inprogress"
+      val intr = e "intr" val inval = e "inval" val io = e "io" val isdir = e "isdir"
+      val loop = e "loop" val mfile = e "mfile" val mlink = e "mlink"
+      val msgsize = e "msgsize" val nametoolong = e "nametoolong" val nfile = e "nfile"
+      val nodev = e "nodev" val noent = e "noent" val noexec = e "noexec"
+      val nolck = e "nolck" val nomem = e "nomem" val nospc = e "nospc"
+      val nosys = e "nosys" val notdir = e "notdir" val notempty = e "notempty"
+      val notsup = e "notsup" val notty = e "notty" val nxio = e "nxio"
+      val perm = e "perm" val pipe = e "pipe" val range = e "range" val rofs = e "rofs"
+      val spipe = e "spipe" val srch = e "srch" val toobig = e "toobig"
+      val xdev = e "xdev" val badmsg = e "badmsg" val canceled = e "canceled"
+      val dom = e "dom"
+    end
   end
 
   structure Signal =
@@ -35,11 +56,20 @@ struct
     type signal = SysWord.word
     fun toWord s = s
     fun fromWord s = s
-    val hup : signal = 0w1 val int : signal = 0w2 val quit : signal = 0w3
-    val ill : signal = 0w4 val abrt : signal = 0w6 val fpe : signal = 0w8
-    val kill : signal = 0w9 val usr1 : signal = 0w10 val segv : signal = 0w11
-    val usr2 : signal = 0w12 val pipe : signal = 0w13 val alrm : signal = 0w14
-    val term : signal = 0w15
+    local
+      (* The numbers of Linux and those of macOS and the BSDs *)
+      val linux = List.exists (fn (n, v) => n = "sysname" andalso v = "Linux") (ClSml.uname ())
+      fun number (l : signal, b : signal) = if linux then l else b
+    in
+      val hup : signal = 0w1 val int : signal = 0w2 val quit : signal = 0w3
+      val ill : signal = 0w4 val abrt : signal = 0w6 val fpe : signal = 0w8
+      val kill : signal = 0w9 val segv : signal = 0w11 val pipe : signal = 0w13
+      val alrm : signal = 0w14 val term : signal = 0w15
+      val bus = number (0w7, 0w10) val usr1 = number (0w10, 0w30)
+      val usr2 = number (0w12, 0w31) val chld = number (0w17, 0w20)
+      val cont = number (0w18, 0w19) val stop = number (0w19, 0w17)
+      val tstp = number (0w20, 0w18) val ttin : signal = 0w21 val ttou : signal = 0w22
+    end
   end
 
   structure Process =
@@ -90,6 +120,8 @@ struct
     fun exit (w : Word8.word) =
         ClSml.exitNow (Word8.toInt w)
     fun sleep t = (OS.Process.sleep t; Time.zeroTime)
+    fun alarm (_ : Time.time) : Time.time = unsupported "Process.alarm"
+    fun pause () : unit = unsupported "Process.pause"
   end
 
   structure FileSys =
@@ -142,6 +174,22 @@ struct
     datatype open_mode = O_RDONLY | O_WRONLY | O_RDWR
 
     fun mkdir (name, _ : S.mode) = OS.FileSys.mkDir name
+    fun mkfifo (name, _ : S.mode) =
+        if ClSml.Process.wait (ClSml.Process.start ("mkfifo", [name], false)) = 0 then ()
+        else raise OS.SysErr ("mkfifo: " ^ name, NONE)
+    fun umask (_ : S.mode) : S.mode = unsupported "FileSys.umask"
+    fun fchmod (_ : file_desc, _ : S.mode) : unit = unsupported "FileSys.fchmod"
+    fun chown (_ : string, _ : uid, _ : gid) : unit = unsupported "FileSys.chown"
+    fun fchown (_ : file_desc, _ : uid, _ : gid) : unit = unsupported "FileSys.fchown"
+    fun utime (name, NONE) = OS.FileSys.setTime (name, NONE)
+      | utime (name, SOME {actime = _ : Time.time, modtime}) =
+        OS.FileSys.setTime (name, SOME modtime)
+    fun ftruncate (_ : file_desc, _ : Position.int) : unit = unsupported "FileSys.ftruncate"
+    fun pathconf (_ : string, _ : string) : SysWord.word option = unsupported "FileSys.pathconf"
+    fun fpathconf (_ : file_desc, _ : string) : SysWord.word option =
+        unsupported "FileSys.fpathconf"
+    fun wordToIno (w : SysWord.word) : ino = w
+    fun wordToDev (w : SysWord.word) : dev = w
 
     fun openf' (name, mode, flags, creates) =
         case mode of

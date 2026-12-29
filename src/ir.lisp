@@ -388,6 +388,8 @@ the checker gave PAT no type of its own)."
             (let* ((ctor-node (second pat))
                    (arg-type (ir-arrow-domain (ir-node-type ctor-node))))
               (cond
+                ((list-cell-pattern-p pat)
+                 (sub (cons :pat-cons (rest (third pat))) type))
                 ((vector-pattern-length ctor-node)
                  (ir :p-con type (second ctor-node) :vector
                      (vector-pattern-length ctor-node) (sub (third pat))))
@@ -499,6 +501,8 @@ the checker gave PAT no type of its own)."
                     arity)))
     (flet ((con (how data) (ir :p-con type name how data payload)))
       (cond
+        ;; A list, whose cells are the values of `::'.
+        ((string= name "::") (con :list-cell nil))
         ;; A constructor of the functor body being compiled.
         (tag (con :functor-tag tag))
         ((eql arity 0) (con :boxed ctor))
@@ -1122,6 +1126,8 @@ bind around the node.  A hoisted case action takes the ones it uses.")
                                   for i from 0
                                   append `((svref ,it ,i) ,(ir-emit-pattern subpattern)))))
         ;; Constructors applied to PAYLOAD.
+        (:list-cell `(guard1 ,it (consp ,it)
+                             (sml-tuple (car ,it) (cdr ,it)) ,(ir-emit-pattern payload)))
         (:functor-tag `(guard1 ,it (and (consp ,it) (eq (car ,it) ,data))
                                (cdr ,it) ,(ir-emit-pattern payload)))
         (:boxed `(cons ',data ,(ir-emit-pattern payload)))
@@ -1506,6 +1512,7 @@ matched against FORM."
     (:con (and payloadp
                (list (case (second key)
                        (:functor-tag `(cdr ,value))
+                       (:list-cell `(sml-tuple (car ,value) (cdr ,value)))
                        ;; Only DT-FIELD-FORM sees this: the pattern is a tuple.
                        (:vector `(:vector-elements ,value))
                        (t `(sml-constructed-argument ,value))))))))
@@ -1677,6 +1684,7 @@ whose tag is not known at compile time (see IR-EMIT-CONSTRUCTOR-PATTERN)."
           (:tag-p `(sml-constructor-tag-p ,value ',data))
           (:vector `(= (length (ir-known simple-vector ,value)) ,data))
           (:functor-tag `(and (consp ,value) (eq (car ,value) ,data)))
+          (:list-cell `(consp ,value))
           (:unknown-repr `(sml-constructed-with-tag-p ,value ',data))
           (:variable `(sml-constructed-with-tag-p ,value ,(constructor-value-tag-form data)))
           (:runtime `(let ((tag (sml-constructed-tag ,value)))
@@ -4130,7 +4138,7 @@ for which the IR terms TERMS ((lowered . simplified) ...) were compiled."
                      (third dec) (fourth dec)
                      :signature (getf (cddddr dec) :sigexp)
                      :opaque (getf (cddddr dec) :opaque))))
-        (:functor
+        ((:functor :functor-alias)
          (list (list :functor (second dec) :ast dec)))
         (:signature (list (list :signature (second dec) (third dec))))
         (:open (list (list :open (second dec))))

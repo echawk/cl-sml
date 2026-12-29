@@ -142,7 +142,7 @@ it compiles in RECORDING.  A NIL RECORDING records nothing."
     ((:datatype :datatype-replication) "datatype")
     ((:exception :exception-alias) "exception")
     ((:structure :structure-app :structure-alias) "structure")
-    (:functor "functor")
+    ((:functor :functor-alias) "functor")
     (:type "type")
     (:local "local")
     (otherwise nil)))
@@ -156,7 +156,7 @@ it compiles in RECORDING.  A NIL RECORDING records nothing."
                    (:expr "expression")
                    (otherwise (sml-declaration-keyword dec))))
         (names (case (car dec)
-                 ((:structure :structure-app :structure-alias :functor
+                 ((:structure :structure-app :structure-alias :functor :functor-alias
                    :type :datatype :datatype-replication :signature)
                   (list (second dec)))
                  ((:open :infix :expr) nil)
@@ -172,7 +172,7 @@ members of structures are recorded by their own declarations."
   (case (car dec)
     ((:structure :structure-app :structure-alias)
      (list (cons :structure (second dec))))
-    (:functor (list (cons :functor (second dec))))
+    ((:functor :functor-alias) (list (cons :functor (second dec))))
     (:type (list (cons :type (second dec))))
     ((:datatype :datatype-replication)
      (cons (cons :type (second dec))

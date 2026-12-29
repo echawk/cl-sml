@@ -269,13 +269,13 @@ path INPUT."
 
 (defvar *sml-project-seen*)
 
-(defvar *sml-functor-renamings*)
+(defvar *sml-scanned-items*)
 
 (defun sml-project-items (file)
   "What the MLB, CM or SML file FILE stands for, in the order to load it:
 (:file PATHNAME) or (:program SML-TEXT)."
   (let ((*sml-project-seen* (make-hash-table :test #'equal))
-        (*sml-functor-renamings* nil))
+        (*sml-scanned-items* (make-hash-table :test #'equal)))
     (sml-add-compatibility-files (sml-project-file-items (merge-pathnames file) file))))
 
 (defparameter *sml-compatibility-files*
@@ -291,17 +291,11 @@ Basis Library's, and the files of src/compat/ that define some of them.")
 they mention before they define them."
   (let ((missing (mapcar #'first *sml-compatibility-files*)) (needed nil))
     (loop for (kind value) in items
-          do (multiple-value-bind (defined mentioned uncertain tokens)
-                 (if (eq kind :file)
-                     (sml-file-modules value)
-                     (sml-token-modules (coerce (lex-sml value) 'list)))
-               (declare (ignore uncertain))
+          do (destructuring-bind (defined mentioned long-names)
+                 (sml-item-modules (list kind value))
                (dolist (name missing)
                  (when (if (find #\. name)
-                           (find-if (lambda (token)
-                                      (and (eq (sml-token-kind token) :long)
-                                           (string= (sml-token-value token) name)))
-                                    tokens)
+                           (find name long-names :test #'string=)
                            (find name mentioned :key #'cdr :test #'string=))
                    (dolist (file (rest (assoc name *sml-compatibility-files* :test #'string=)))
                      (pushnew file needed :test #'string=))
@@ -330,10 +324,119 @@ they mention before they define them."
                       ((equal type "cm") (sml-cm-items path))
                       (t (list (list :file path))))))))))
 
-;;; MLB files
+;;; MLB files.  A basis binds modules (and bases); what a program loaded here
+;;; binds, on the other hand, is there from then on, whatever the bases say.
+;;; So each file is kept with the basis it is elaborated in, and where a name
+;;; means another module to a file than the last one of that name,
+;;; SML-SCOPED-ITEMS puts a `structure A = B' before the file.  Only modules
+;;; are treated so, not the values, types and fixities of the top level.
+;;;
+;;; A basis is an alist, the newest binding first, from (KIND . NAME) to a
+;;; module's identity, (ENTRY KIND . NAME) for the entry that binds it or
+;;; (:INITIAL KIND . NAME) for the Basis Library's, and from (:BASIS . NAME)
+;;; to another basis.
+
+(defun sml-item-modules (item)
+  "The modules that ITEM, a (:file PATHNAME) or (:program TEXT), defines and
+those it mentions (see SML-TOKEN-MODULES), and the long names in it."
+  (destructuring-bind (kind value) item
+    (let ((key (if (eq kind :file) (namestring value) value)))
+      (or (gethash key *sml-scanned-items*)
+          (setf (gethash key *sml-scanned-items*)
+                (multiple-value-bind (defined mentioned uncertain tokens)
+                    (if (eq kind :file)
+                        (sml-file-modules value)
+                        (sml-token-modules (coerce (lex-sml value) 'list)))
+                  (declare (ignore uncertain))
+                  (list defined mentioned
+                        (loop for token in tokens
+                              when (eq (sml-token-kind token) :long)
+                                collect (sml-token-value token)))))))))
+
+(defstruct (sml-mlb-entry (:conc-name mlb-entry-) (:constructor make-sml-mlb-entry (item basis)))
+  item
+  ;; What ITEM is elaborated in, or :ANY for the files of a CM description.
+  basis)
+
+(defun sml-initial-module-p (key)
+  "Does the Basis Library bind the module KEY, (KIND . NAME)?"
+  (let ((env (cl-sml.types::initial-env)))
+    (assoc (cdr key)
+           (ecase (car key)
+             (:structure (cl-sml.types::env-se env))
+             (:signature (cl-sml.types::env-g env))
+             (:functor (cl-sml.types::env-f env)))
+           :test #'string=)))
+
+(defun sml-module-identity (key basis)
+  "What KEY means in BASIS, or NIL when nothing says."
+  (or (cdr (assoc key basis :test #'equal))
+      (and (sml-initial-module-p key) (cons :initial key))))
+
+(defun same-sml-module-p (identity1 identity2)
+  (and (eq (car identity1) (car identity2)) (equal (cdr identity1) (cdr identity2))))
 
 (defun sml-mlb-items (file)
+  (multiple-value-bind (entries basis) (sml-mlb-entries file (make-hash-table :test #'equal))
+    (sml-scoped-items entries basis)))
+
+(defun sml-scoped-items (entries basis)
+  "The items of ENTRIES, between them what gives each name the meaning it has
+in the basis of the entry that comes next, and in BASIS at the end."
+  (let ((bound (make-hash-table :test #'equal)) ; what the names mean by now
+        (before nil)                            ; ((ENTRY (KEY . OTHER-NAME) ...) ...)
+        (saved nil))                            ; identity -> the name that keeps it
+    (labels ((means-p (key identity)
+               (same-sml-module-p identity (or (gethash key bound) (cons :initial key))))
+             (name-of (identity)
+               ;; Its own name, or one that keeps it.
+               (cond ((means-p (cdr identity) identity) (cddr identity))
+                     ((cdr (assoc identity saved :test #'same-sml-module-p)))
+                     (t (let ((name (format nil "Kept~D'~A" (length saved) (cddr identity))))
+                          (push (cons identity name) saved)
+                          name))))
+             (need (keys basis entry)
+             (let ((changes nil))
+               (dolist (key keys)
+                 (let ((identity (sml-module-identity key basis)))
+                   (when (and identity (not (means-p key identity)))
+                     (push (cons key (name-of identity)) changes)
+                     (setf (gethash key bound) identity))))
+               (when changes (push (cons entry changes) before)))))
+      (dolist (entry entries)
+        (destructuring-bind (defined mentioned long-names)
+            (sml-item-modules (mlb-entry-item entry))
+          (declare (ignore long-names))
+          (unless (eq (mlb-entry-basis entry) :any)
+            (need mentioned (mlb-entry-basis entry) entry))
+          (dolist (key defined)
+            (setf (gethash key bound) (cons entry key)))))
+      (need (loop for (key . identity) in basis
+                  unless (or (eq (car key) :basis) (not (gethash key bound)))
+                    collect key)
+            basis :end))
+    (labels ((program (kind name other)
+               (list :program (format nil "~(~A~) ~A = ~A" kind name other)))
+             (keep (entry)
+               ;; The modules of ENTRY that are needed again, by another name.
+               (loop for ((from kind . name) . other) in (reverse saved)
+                     when (eq from entry) collect (program kind other name)))
+             (change (entry)
+               (loop for ((kind . name) . other) in (reverse (rest (assoc entry before)))
+                     collect (program kind name other))))
+      (append (keep :initial)
+              (loop for entry in entries
+                    append (change entry)
+                    collect (mlb-entry-item entry)
+                    append (keep entry))
+              (change :end)))))
+
+(defun sml-mlb-entries (file bases)
+  "The entries of the MLB file FILE and the basis it stands for.  BASES maps
+the files read so far to theirs."
   (let ((words (sml-project-words (uiop:read-file-string file) ";=")))
+    ;; The functions for the syntax return the entries and what is bound by
+    ;; the phrase they read, in the basis they are given.
     (labels ((next () (pop words))
              (reserved-p (word names) (and (stringp word) (member word names :test #'string=)))
              (expect (name)
@@ -341,70 +444,98 @@ they mention before they define them."
                  (unless (equal word name)
                    (sml-project-error file "~A expected, not ~A" name
                                       (sml-project-path-word word)))))
-             (declarations (&rest ends)
-               (loop until (or (null words) (reserved-p (first words) ends))
-                     append (declaration)))
-             (expression ()
-               (cond ((equal (first words) "bas") (next)
-                      (prog1 (declarations "end") (expect "end")))
-                     ((equal (first words) "let") (next)
-                      (append (declarations "in")
-                              (progn (expect "in") (expression))
-                              (progn (expect "end") nil)))
-                     (t (next) nil)))   ; the name of a basis loaded before
+             (declarations (basis &rest ends)
+               (let ((entries nil) (bound nil))
+                 (loop until (or (null words) (reserved-p (first words) ends))
+                       do (multiple-value-bind (more new) (declaration (append bound basis))
+                            (setf entries (append entries more)
+                                  bound (append new bound))))
+                 (values entries bound)))
+             (scoped (basis function)
+               ;; DEC in FUNCTION end
+               (multiple-value-bind (entries bound) (declarations basis "in")
+                 (expect "in")
+                 (multiple-value-bind (more new) (funcall function (append bound basis))
+                   (expect "end")
+                   (values (append entries more) new))))
+             (basis-named (name basis)
+               (cdr (assoc (cons :basis name) basis :test #'equal)))
+             (expression (basis)
+               (let ((word (next)))
+                 (cond ((equal word "bas")
+                        (multiple-value-prog1 (declarations basis "end") (expect "end")))
+                       ((equal word "let") (scoped basis #'expression))
+                       (t (values nil (basis-named word basis))))))
              (bindings (binding)
-               (loop append (funcall binding)
-                     while (equal (first words) "and")
-                     do (next)))
-             (declaration ()
+               (let ((entries nil) (bound nil))
+                 (loop (multiple-value-bind (more new) (funcall binding)
+                         (setf entries (append entries more)
+                               bound (append new bound)))
+                       (unless (equal (first words) "and") (return))
+                       (next))
+                 (values entries bound)))
+             (declaration (basis)
                (let ((word (next)))
                  (cond
                    ((equal word ";") nil)
                    ((equal word "local")
-                    (append (declarations "in")
-                            (progn (expect "in") (declarations "end"))
-                            (progn (expect "end") nil)))
+                    (scoped basis (lambda (basis) (declarations basis "end"))))
                    ((equal word "basis")
-                    (bindings (lambda () (next) (expect "=") (expression))))
+                    (bindings (lambda ()
+                                (let ((name (next)))
+                                  (expect "=")
+                                  (multiple-value-bind (entries bound) (expression basis)
+                                    (values entries (list (cons (cons :basis name) bound))))))))
                    ((equal word "ann")
                     (loop while (consp (first words)) do (next))
                     (expect "in")
-                    (prog1 (declarations "end") (expect "end")))
+                    (multiple-value-prog1 (declarations basis "end") (expect "end")))
                    ((equal word "open")
-                    ;; the names of bases, all loaded before
-                    (loop while (and (stringp (first words))
-                                     (every #'sml-alnum-char-p (first words))
-                                     (not (reserved-p (first words)
-                                                      '("local" "basis" "ann" "open" "structure"
-                                                        "signature" "functor" "in" "end" "and"))))
-                          do (next))
-                    nil)
+                    (values nil
+                            (loop with bound = nil
+                                  while (and (stringp (first words))
+                                             (every #'sml-alnum-char-p (first words))
+                                             (not (reserved-p
+                                                   (first words)
+                                                   '("local" "basis" "ann" "open" "structure"
+                                                     "signature" "functor" "in" "end" "and"))))
+                                  do (setf bound (append (basis-named (next) basis) bound))
+                                  finally (return bound))))
                    ((reserved-p word '("structure" "signature" "functor"))
-                    (bindings (lambda ()
-                                (let ((name (next)))
-                                  (when (equal (first words) "=")
-                                    (next)
-                                    (let ((other (next)))
-                                      (unless (string= name other)
-                                        (sml-renaming-items word name other))))))))
-                   (t
-                    (sml-project-file-items
-                     (sml-project-member (sml-project-path-word word) file) file))))))
-      (prog1 (declarations)
+                    (let ((kind (intern (string-upcase word) '#:keyword)))
+                      (bindings (lambda ()
+                                  (let* ((name (next))
+                                         (other (cond ((equal (first words) "=") (next) (next))
+                                                      (t name)))
+                                         (identity (sml-module-identity (cons kind other) basis)))
+                                    (values nil
+                                            (and identity
+                                                 (list (cons (cons kind name) identity)))))))))
+                   (t (member-file (sml-project-member (sml-project-path-word word) file)
+                                   basis)))))
+             (member-file (path basis)
+               (let ((key (if (keywordp path) path (namestring path))))
+                 (multiple-value-bind (known presentp) (gethash key bases)
+                   (if presentp
+                       (values nil known)
+                       (multiple-value-bind (entries bound) (read-member path basis)
+                         (setf (gethash key bases) bound)
+                         (values entries bound))))))
+             (read-member (path basis)
+               (if (and (pathnamep path) (equal (pathname-type path) "mlb"))
+                   (sml-mlb-entries (truename path) bases)
+                   (let ((cmp (or (keywordp path) (equal (pathname-type path) "cm")))
+                         (entries nil) (bound nil))
+                     (dolist (item (sml-project-file-items path file))
+                       (let ((entry (make-sml-mlb-entry
+                                     item (if cmp :any (append bound basis)))))
+                         (push entry entries)
+                         (dolist (key (first (sml-item-modules item)))
+                           (push (list* key entry key) bound))))
+                     (values (nreverse entries) bound)))))
+      (multiple-value-prog1 (declarations nil)
         (when words
           (sml-project-error file "unexpected ~A" (sml-project-path-word (first words))))))))
-
-(defun sml-renaming-items (kind name other)
-  "The items for `KIND NAME = OTHER' in an MLB file."
-  (if (string= kind "functor")
-      ;; MLB files that a program made from CM files give every module another
-      ;; name for a while.  No name goes away here, so that needs nothing.
-      (let ((source (or (cdr (assoc other *sml-functor-renamings* :test #'string=)) other)))
-        (push (cons name source) *sml-functor-renamings*)
-        (unless (or (string= name source) (uiop:string-prefix-p "gs_" name))
-          (error "An MLB file renames functor ~A to ~A, which cl-sml cannot do yet" source name))
-        nil)
-      (list (list :program (format nil "~A ~A = ~A" kind name other)))))
 
 ;;; CM files.  A description lists its files in any order: they are sorted so
 ;;; that a file comes after those that define the modules it mentions.

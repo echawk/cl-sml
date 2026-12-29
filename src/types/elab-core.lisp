@@ -338,6 +338,10 @@ one already (an identifier occurrence's instantiated type).  The typed IR
                 (annotate exp :status (status-string valstr))
                 (annotate exp :type type)
                 (annotate exp :instances fresh)
+                (unless (eq (valstr-status valstr) :v)
+                  (forget-qualifier exp)
+                  ;; The parser has `ref' as a function.
+                  (when (string= (second exp) "ref") (setf (car exp) :var)))
                 type))))
        (:app                            ; [Rule 8]
         (let* ((function (elab-exp c (second exp)))
@@ -505,6 +509,18 @@ pattern for match checking."
           (values ve type spat)))
        (:pat-as (elab-pat-layered c pat)))))) ; [Rule 43]
 
+(defun forget-qualifier (node)
+  "NODE, an identifier found in its structure: when it is one that no
+declaration may bind again (Definition section 2.9), like List.::, the
+compiler gets the constructor's own name."
+  (let* ((name (second node))
+         (dot (and (long-name-p name) (position #\. name :from-end t))))
+    (when dot
+      (let ((short (find (subseq name (1+ dot)) '("::" "nil" "true" "false" "ref")
+                         :test #'string=)))
+        (when short (setf (second node) short))))
+    node))
+
 (defun elab-pat-id (c pat)
   "[Rules 34, 35] An identifier: a variable unless it is bound as a
 constructor or exception constructor."
@@ -518,8 +534,9 @@ constructor or exception constructor."
       ((and long (eq (valstr-status valstr) :v))
        (elab-error pat "~A is not a constructor" name))
       ((and valstr (not (eq (valstr-status valstr) :v))) ; [Rule 35]
-       (unless long
-         (note-identifier c pat name :vid))
+       (if long
+           (forget-qualifier pat)
+           (note-identifier c pat name :vid))
        (multiple-value-bind (type fresh) (instantiate (valstr-scheme valstr))
          (note-overloaded pat fresh)
          (when (eq (car (repr type)) :arrow)
@@ -554,6 +571,7 @@ constructor or exception constructor."
                (elab-error ctor-node "constructor ~A takes no argument" name))
              (annotate ctor-node :status (status-string valstr))
              (annotate ctor-node :type type)
+             (unless (eq ctor-node pat) (forget-qualifier ctor-node))
              (unify-at pat (format nil "argument of constructor ~A has the wrong type" name)
                        (second type) arg-type)
              (values arg-ve (third type)
@@ -1030,7 +1048,7 @@ HaMLet); they must not reach the top level (rule 87)."
              (:infix (make-env))        ; fixity is the parser's business
              ((:structure :structure-alias :structure-app) (elab-strbinds c group))
              (:signature (elab-sigbinds c group))
-             (:functor (elab-funbinds c group)))))
+             ((:functor :functor-alias) (elab-funbinds c group)))))
     (annotate node :env env)
     env))
 
@@ -1106,7 +1124,7 @@ INSTANCE (see TYNAME-INSTANCE-NAME), or NIL if it is unbounded or not one.
   "Is DEC one that only structure-level declarations may have, not a core
 declaration `dec'?"
   (case (car dec)
-    ((:structure :structure-alias :structure-app :functor :signature) t)
+    ((:structure :structure-alias :structure-app :functor :functor-alias :signature) t)
     (:local (or (some #'structure-level-dec-p (second dec))
                 (some #'structure-level-dec-p (third dec))))))
 

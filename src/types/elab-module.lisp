@@ -433,4 +433,6 @@ carries the template its applications copy."
             (loop for node in group
                   collect (cons (second node)
                                 (let ((*position-fallback* node))
-                                  (elab-funbind c node))))))
+                                  (if (eq (car node) :functor-alias)
+                                      (lookup-funsig c (third node) node)
+                                      (elab-funbind c node)))))))

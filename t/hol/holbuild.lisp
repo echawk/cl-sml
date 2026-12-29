@@ -577,13 +577,16 @@ which they can be made."
                 :out (open (fifo id "out"))))
 
 (defun tell (process control &rest arguments)
-  (format (process-in process) "~?~%" control arguments)
-  (finish-output (process-in process)))
+  "Send PROCESS a line, which one that has died does not get."
+  (handler-case (progn (format (process-in process) "~?~%" control arguments)
+                       (finish-output (process-in process)))
+    (stream-error () nil)))
 
 (defun serve (id)
   "The process ID: do what the lines of its fifo say.  A number is the
 process to fork; (need NAME) loads the module; (load NAME) loads what the
-theory's script needs; (prove NAME) runs it; they answer T or NIL."
+theory's script needs; (prove NAME) runs it; they answer T or NIL, and
+(alive NAME) T."
   (with-open-file (in (fifo id "in"))
     (with-open-file (out (fifo id "out") :direction :output :if-exists :append)
       (loop
@@ -598,6 +601,7 @@ theory's script needs; (prove NAME) runs it; they answer T or NIL."
                   (sb-ext:exit :code 0 :abort t))
                 (print (handler-case
                            (ecase operation
+                             (alive t)
                              (need (need name) t)
                              (load (load-for-script (script-of name)) t)
                              (prove (let ((script (script-of name)))
@@ -613,8 +617,14 @@ theory's script needs; (prove NAME) runs it; they answer T or NIL."
        (loop for key being the hash-keys of a always (nth-value 1 (gethash key b)))))
 
 (defun ask (process operation name)
+  "What PROCESS answers, or NIL when it has died."
   (tell process "(~A ~S)" operation name)
-  (read (process-out process) nil nil))
+  (let ((answer (read (process-out process) nil :died)))
+    (cond ((eq answer :died)
+           (note "process ~D died (of too little memory, or of a stack too small)"
+                 (process-id process))
+           nil)
+          (t answer))))
 
 (defparameter *stages* '("numLib" "pred_setLib" "listLib" "bossLib" "intLib" "wordsLib" "realLib")
   "Modules that many scripts need: a process that has loaded one of them and
@@ -638,6 +648,16 @@ forked."
                       (loaded (planning (funcall function name))))
                  (values loaded *planned-theories*)))
              (best (loaded)
+               (let ((best (candidate loaded)))
+                 (loop until (or (eq best first) (ask best "alive" ""))
+                       do (forget best)
+                          (setf best (candidate loaded)))
+                 best))
+             (forget (process)
+               (setf waiting (remove process waiting))
+               (dolist (stage stages)
+                 (when (eq (cdr stage) process) (setf (cdr stage) nil))))
+             (candidate (loaded)
                (let ((best first))
                  (dolist (process (append waiting (remove nil (mapcar #'cdr stages))) best)
                    (when (and (subtable-p (process-loaded process) loaded)
@@ -658,7 +678,8 @@ forked."
                        (t (end process) nil))))
              (end (process)
                (tell process "(quit)")
-               (close (process-in process)) (close (process-out process))))
+               (ignore-errors (close (process-in process) :abort t))
+               (close (process-out process))))
       (dolist (name (theories-to-make names))
         (multiple-value-bind (loaded missing)
             (plan (lambda (name) (load-for-script (script-of name))) name)

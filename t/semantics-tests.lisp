@@ -1683,6 +1683,39 @@ val () = print (H.x ^ \" \" ^ F.x ^ \"\\n\")"))
     (is (string= (lines "oldold newernewold")
                  (run-sml (format nil "~A~%~A~%~A" old new use))))))
 
+(test functors-with-another-name
+  ;; An extension of SML/NJ, which MLB files need.
+  (is (string= (lines "ok5")
+               (run-sml
+   "functor F (val a : int) = struct val b = a datatype t = T of int end"
+   "functor G = F and H = F functor K (val a : int) = struct structure I = G (val a = a) end"
+   "functor G () = struct end structure X = H (val a = 5) structure Y = K (val a = 6)
+val () = print ((case Y.I.T 1 of Y.I.T 1 => \"ok\" | _ => \"bad\") ^ Int.toString X.b ^ \"\\n\")"))))
+
+(test built-in-constructors-by-long-names
+  ;; The ML Kit: `op ::' of one pattern; List.:: and the like are what no
+  ;; declaration may bind again.
+  (dolist (structure '("structure K = List" "structure K = struct datatype list = datatype list end"
+                       "structure K = struct open List end"))
+    (is (string= (lines "5" "1" "12" "2" "7")
+                 (run-sml structure
+   "fun f (K.:: (x, _)) = x | f K.nil = 0
+val () = print (Int.toString (f [5]) ^ \"\\n\")
+val r = K.:: (1, [2])
+val () = print (Int.toString (hd r) ^ \"\\n\")
+functor F () = struct fun f (K.:: (x, _)) = x | f K.nil = 0 val r = K.:: (1, [2]) open K val s = 5 :: nil fun g (_ :: _) = 1 | g nil = 0 end
+structure X = F () val () = print (Int.toString (hd X.r + X.f [5] + hd X.s + X.g [1]) ^ \"\\n\")
+structure B = struct datatype bool = datatype bool datatype ref = datatype ref end
+fun g B.true (B.ref x) = x | g B.false (ref x) = ~x
+val () = print (Int.toString (g B.true (B.ref 3) + g false (ref 1)) ^ \"\\n\")
+functor F () = struct fun f (op :: p) = #1 p | f K.nil = 0 fun g B.true (B.ref x) = x | g B.false (ref x) = ~x val r = B.ref 4 end
+structure X = F () val () = print (Int.toString (X.f [3] + X.g true X.r) ^ \"\\n\")
+"))))
+  (is (string= (lines "0156")
+               (run-sml "fun f nil = 0 | f (op :: _) = 1 fun g (op :: p) = #1 p | g _ = 0
+fun h (op :: {1 = x, 2 = _}) = x | h [] = 0
+val () = print (concat (map Int.toString [f [], f [1], g [5], h [6]]) ^ \"\\n\")"))))
+
 (test rebound-basis-names-in-later-units
   ;; Names whose basis binding the compiler knows are not special.
   (let ((definitions "structure Int = struct open Int fun toString (_ : int) = \"mine\" end

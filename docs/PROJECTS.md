@@ -57,10 +57,12 @@ the Basis Library can express, and say at the top what they leave out:
 
 ## Limits
 
-- What a library hides (`local` in an MLB file, the exports of a CM library)
-  is visible here all the same.  It only matters if a later file means a
-  name of the Basis Library that a library has hidden behind its own.
-- An MLB file cannot give a functor another name.
+- Each file of an MLB file sees the structures, signatures and functors that
+  its basis has: where a name means another module than the last one of that
+  name, the loader puts a `structure A = B` before the file.  What a basis
+  hides is not an error to mention, though, and the values, types and
+  fixities of the top level are not hidden.
+- What a CM library hides is visible all the same.
 - Everything goes into one SML package.
 - SML/NJ's own compiler (`$smlnj/compiler/...`, `$smlnj/viscomp/...`) is not
   there.
