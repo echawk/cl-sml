@@ -533,7 +533,8 @@ and return the exit status."
              (ecase (first action)
                ((nil) (repl))
                (:help (write-string *main-usage*))
-               (:run (load-sml-file (second action)))
+               (:run (load-sml-file (second action))
+                (sml-run-exit-actions))
                (:emit (write-sml-file-lisp (second action) *standard-output*)))))
       (handler-case
           (progn

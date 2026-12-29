@@ -699,10 +699,19 @@ mixed without parentheses (Definition section 2.6)."
                        (build-sml-pattern-application (nreverse run)))
                    operands)
              (setf run nil)))
-      (dolist (item items)
-        (if (sml-operator-item-p item)
-            (progn (end-run item) (push item operators))
-            (push item run)))
+      (loop for (item . rest) on items
+            do (cond ((not (sml-operator-item-p item)) (push item run))
+                     ((and (eq kind :exp) (null run)
+                           (alpha-char-p (char (sml-operator-item-name item) 0))
+                           rest (not (sml-operator-item-p (first rest))))
+                      ;; `before (x, y)', or HOL's `fun before [] = ... before ds':
+                      ;; an operator with a name of letters that can only be
+                      ;; meant as the function itself.  The Definition wants
+                      ;; `op before'; Poly/ML takes it as it is.
+                      (push (make-sml-expression-id (sml-operator-item-name item)
+                                                    (sml-operator-item-start item))
+                            run))
+                     (t (end-run item) (push item operators))))
       (end-run nil))
     (if (null operators)
         (first operands)

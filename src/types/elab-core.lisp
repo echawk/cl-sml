@@ -14,9 +14,9 @@
 ;;;   generalised.
 ;;; - A flexible record must be resolved by the end of the enclosing
 ;;;   top-level declaration (as Poly/ML and MLton; HaMLet: the innermost
-;;;   value declaration).  A type containing an unresolved row is not
-;;;   generalised at all, so the row and the field types stay shared by
-;;;   every use until the row is resolved.
+;;;   value declaration).  Until then the row itself is not generalised:
+;;;   every use shares the fields that it does not name, while the types
+;;;   of the fields it names may be polymorphic.
 ;;; - `let' raises the level, so that the level of a type name tells the
 ;;;   scope of a local datatype; a variable of an outer level cannot be
 ;;;   bound to a type containing it (side condition of rule 4).
@@ -643,15 +643,9 @@ constructor or exception constructor."
       (loop for (var . sign) in polarity
             when (eq sign :pos) collect var))))
 
-(defun has-open-row-p (type)
-  "Does TYPE contain a record whose row is still an unlinked variable?"
-  (let ((type (repr type)))
-    (and (consp type)
-         (ecase (car type)
-           (:con (some #'has-open-row-p (cddr type)))
-           (:arrow (or (has-open-row-p (second type)) (has-open-row-p (third type))))
-           (:record (multiple-value-bind (fields row) (expand-record type)
-                      (or row (some (lambda (field) (has-open-row-p (cdr field))) fields))))))))
+(defun open-rows (type)
+  "The row variables of the records in TYPE that are still flexible."
+  (remove-if-not #'tvar-row (free-tvars type)))
 
 (defun check-flexible-records ()
   "Further restriction [Section 4.11, item 1]: every flexible record of
@@ -665,10 +659,12 @@ the top-level declaration must be resolved by its end."
   "The variables of TYPE to quantify at a value binding of level
 OUTER-LEVEL: rigid ones by name, then by creation order (as HaMLet's Clos
 and TypeScheme.normalise order them)."
-  (when (has-open-row-p type)
-    ;; An unresolved flexible record: resolved later in the top-level
-    ;; declaration, so nothing in TYPE may be quantified yet.
-    (return-from generalizable-tvars nil))
+  ;; An unresolved flexible record is resolved later in the top-level
+  ;; declaration.  Until then the row, the fields it does not name, is one
+  ;; for every use, like a type of the enclosing scope; the types of the
+  ;; fields it names may be quantified.
+  (dolist (row (open-rows type))
+    (setf (tvar-level row) (min (tvar-level row) outer-level)))
   (let* ((candidates (remove-if (lambda (var)
                                   (or (<= (tvar-level var) outer-level)
                                       (tvar-overload var)
@@ -786,12 +782,12 @@ bindings ((pat exp)...) and recursive bindings ((name :exp exp ty node) or
                      (when (member name '("true" "false" "nil" "::" "ref") :test #'string=)
                        (elab-error rec-node "val rec cannot bind ~A" name))
                      (when (and existing (not (eq (valstr-status existing) :v)))
-                       (if (eq kind :clauses)
-                           ;; `fun' would raise Bind too (its derived form
-                           ;; is `val rec'); it is rejected instead.
-                           (elab-error rec-node "fun cannot rebind constructor ~A" name)
-                           (when (not (getf (cdddr rec-node) :layered))
-                             (annotate rec-node :bind-fails t)))))
+                       ;; `fun' would raise Bind too (its derived form is
+                       ;; `val rec').  As in every other SML system it does
+                       ;; not: `fun C x = x' is how programs (HOL's
+                       ;; Parse.sml) make the constructor's name a variable.
+                       (when (not (or (eq kind :clauses) (getf (cdddr rec-node) :layered)))
+                         (annotate rec-node :bind-fails t))))
                    (let ((type (if (eq kind :clauses)
                                    (elab-fun-clauses c2 name body rec-node)
                                    (progn

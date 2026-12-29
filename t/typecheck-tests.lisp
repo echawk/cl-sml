@@ -250,10 +250,13 @@ restriction, match checks and annotations")
                 fun total (r : {ABS : int, COMB : int, VAR : int}) =
                   foldl (fn (f, n) => f r + n) 0 l
               end"
-             "    val l : ({ABS : int, COMB : int, VAR : int} -> int) list"))
-  ;; A type with an unresolved row is not generalised: both uses of f
-  ;; share it, so the field types must agree.
-  (is (rejects "val x = let fun f r = #a r in (f {a = 1, b = 2}, f {a = true, b = 2}) end"
+             "    val l : ({ABS : 'a, COMB : 'a, VAR : int} -> 'a) list"))
+  ;; The unknown rest of a record is not generalised: both uses of f share
+  ;; it.  The types of the fields that f names are (as in Poly/ML, MLton and
+  ;; SML/NJ, for the programs they take).
+  (is (binds "val x = let fun f r = #a r in (f {a = 1, b = 2}, f {a = true, b = 2}) end"
+             "val x : int * bool"))
+  (is (rejects "val x = let fun f r = #a r in (f {a = 1, b = 2}, f {a = 1, b = true}) end"
                "do not agree"))
   (is (binds "val x = let fun f r = #a r in (f {a = 1, b = 2}, f {a = 3, b = 4}) end"
              "val x : int * int")))

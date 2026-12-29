@@ -380,18 +380,79 @@ names, if it is a (long) structure identifier."
 bound to TARGET-NAME, when the argument is not a structure identifier."
   (format nil "~A.%ARG" target-name))
 
-(defun module-local-structure-prefixes (decs module-name)
-  (let ((prefixes nil))
-    (dolist (dec decs (nreverse prefixes))
-      (case (car dec)
-        ((:structure :structure-app)
-         (push (cons (second dec)
-                     (qualify-sml-name module-name (second dec)))
-               prefixes))
-        (:structure-alias
-         (push (cons (second dec)
-                     (resolve-structure-prefix-from (third dec) prefixes))
-               prefixes))))))
+(defun opened-substructures (dec &optional (local-structures *sml-local-structure-members*))
+  "The structures that the `open' declaration DEC brings into scope, those
+of the last name first: lists (name qualified-name . members)."
+  (let ((result nil))
+    (dolist (opened (split-sml-module-names (second dec)) result)
+      (unless (functor-scope-structure opened)
+        (let ((source (resolve-structure-prefix opened))
+              (here nil))
+          (dolist (member (lookup-sml-module-members-for-compiler opened local-structures))
+            (let ((dot (position #\. member :start (min 1 (length member)))))
+              (when (and dot (< (1+ dot) (length member)))
+                (let* ((name (subseq member 0 dot))
+                       (entry (or (assoc name here :test #'string=)
+                                  (first (push (list name (qualify-sml-name source name))
+                                               here)))))
+                  (push (subseq member (1+ dot)) (cddr entry))))))
+          (loop for (nil nil . members) in here
+                for entry in here
+                do (setf (cddr entry) (reverse members)))
+          (setf result (append here result)))))))
+
+(defvar *sml-local-structure-names* nil
+  "While a program is compiled: a table from the declarations of structures
+in a `let', or before the `in' of a `local', to the names that stand for
+theirs (NAME-LOCAL-STRUCTURES), or nil.")
+
+(defmacro with-structure-scope ((scope) &body body)
+  "Evaluate BODY where the structures of SCOPE, which is what
+DECLARATION-STRUCTURE-SCOPE returns, are in scope."
+  (let ((members (gensym "MEMBERS")) (prefixes (gensym "PREFIXES"))
+        (descriptors (gensym "DESCRIPTORS")))
+    `(destructuring-bind (,members ,prefixes ,descriptors) ,scope
+       (let ((*sml-local-structure-members* (append ,members *sml-local-structure-members*))
+             (*sml-local-structure-prefixes* (append ,prefixes *sml-local-structure-prefixes*))
+             (*functor-scope-structures* (append ,descriptors *functor-scope-structures*)))
+         ,@body))))
+
+(defun name-local-structures (ast)
+  "A table for *SML-LOCAL-STRUCTURE-NAMES*: each structure local to a part of
+the program AST gets a name that no SML program can write, so that its
+members are not taken for those of a structure of the same name around it."
+  (let ((names (make-hash-table :test #'eq))
+        (counts (make-hash-table :test #'equal)))
+    (labels ((walk (node localp)
+               (when (consp node)
+                 (case (car node)
+                   (:let
+                    (walk-all (second node) t)
+                    (walk-all (cddr node) nil))
+                   (:local
+                    (walk-all (second node) t)
+                    (walk-all (third node) localp))
+                   (t
+                    (when (and localp (stringp (second node))
+                               (member (car node) '(:structure :structure-app :structure-alias)))
+                      (setf (gethash node names)
+                            (format nil "~A%~D" (second node)
+                                    (incf (gethash (second node) counts 0)))))
+                    (walk-all node nil)))))
+             (walk-all (nodes localp)
+               (loop for tail = nodes then (cdr tail)
+                     while (consp tail)
+                     do (walk (car tail) localp))))
+      (walk ast nil))
+    names))
+
+(defun structure-declaration-name (dec)
+  "The name of the structure that DEC declares, in the names of its members."
+  (or (and *sml-local-structure-names* (gethash dec *sml-local-structure-names*))
+      (second dec)))
+
+(defun qualified-structure-declaration-name (dec)
+  (current-qualified-sml-name (structure-declaration-name dec)))
 
 (defun lookup-local-structure-members (name local-structures)
   (or (cdr (assoc name local-structures :test #'string=))
@@ -605,7 +666,9 @@ one, else the parser's (the :STATUS of a :pat-ctor node), or NIL."
        (list :payloadp (cdr local-entry)))
       ((functor-scope-exception-info name))
       (t
-       (let ((type (lookup-sml-binding-type (resolved-sml-symbol name) *sml-package*)))
+       (let* ((symbol (resolved-sml-symbol name))
+              ;; `::' resolves to a function form.
+              (type (and (symbolp symbol) (lookup-sml-binding-type symbol *sml-package*))))
          (when (exception-constructor-type-p type)
            (list :payloadp (payload-exception-type-p type))))))))
 
@@ -728,10 +791,13 @@ separated by blanks."
       (note-signature-declaration dec)
       (case (car dec)
         (:open
-         (dolist (name (split-sml-module-names (second dec)))
-           (setf members
-                 (append (lookup-sml-module-members-for-compiler name structures)
-                         members))))
+         (let ((substructures (opened-substructures dec structures)))
+           (dolist (name (split-sml-module-names (second dec)))
+             (setf members
+                   (append (lookup-sml-module-members-for-compiler name structures)
+                           members)))
+           (loop for (name nil . substructure-members) in (reverse substructures)
+                 do (push (cons name substructure-members) structures))))
         (:structure
          (let ((structure-members (structure-declaration-members dec structures)))
            (push (cons (second dec) structure-members) structures)
@@ -795,7 +861,36 @@ separated by blanks."
                   ,source
                   ,member)
                 forms))))
+    ;; The opened structures' substructures now go by their own names: where
+    ;; such a name denoted another structure, its members are forgotten.
+    (loop for (name nil . members) in (reverse (opened-substructures `(:open ,names)))
+          do (dolist (prefix (cons "" (member-prefixes members)))
+               (push `(register-sml-structure-members
+                       ,(target-sml-package-name)
+                       ,(current-qualified-sml-name (concatenate 'string name prefix))
+                       ',(loop for member in members
+                               when (string= prefix "")
+                                 collect member
+                               else
+                                 when (string-prefix-p (subseq prefix 1) member)
+                                   when (char= (char member (1- (length prefix))) #\.)
+                                     collect (subseq member (length prefix))))
+                     forms)))
     `(progn ,@(nreverse forms))))
+
+(defun substructure-member-p (member)
+  (let ((dot (position #\. member :start (min 1 (length member)))))
+    (and dot (< (1+ dot) (length member)))))
+
+(defun member-prefixes (members)
+  "For MEMBERS such as \"C.D.x\", the substructures as \".C\" and \".C.D\"."
+  (let ((prefixes nil))
+    (dolist (member members (nreverse prefixes))
+      (loop for dot = (position #\. member :start 1)
+              then (position #\. member :start (1+ dot))
+            while (and dot (< (1+ dot) (length member)))
+            do (pushnew (concatenate 'string "." (subseq member 0 dot)) prefixes
+                        :test #'string=)))))
 
 (defun note-sml-alias-binding (qualified-name source-name)
   "The program binds QUALIFIED-NAME to what SOURCE-NAME denotes (`open',
@@ -1606,8 +1701,11 @@ names LEXICAL-ENV binds, which they shadow."
                         env)))))
 
 (defun compile-local-decls-into-body (decs body &optional (local-exceptions nil) lexical-env)
+  "The form of BODY in the scope of the local declarations DECS.  BODY is a
+form, or a function that returns it, called in DECS's scope with the
+exceptions and the lexical environment there."
   (if (null decs)
-      body
+      (if (functionp body) (funcall body local-exceptions lexical-env) body)
       (let* ((dec (first decs))
              (extended-exceptions (extend-local-exceptions local-exceptions dec))
              (dec-bindings (if (eq (car dec) :open)
@@ -1615,22 +1713,32 @@ names LEXICAL-ENV binds, which they shadow."
                                (local-declaration-lexical-bindings dec)))
              (open-symbol-bindings (local-open-symbol-bindings dec))
              (open-constructor-bindings (local-open-constructor-bindings dec))
+             ;; A structure declared by `local' or `let' is a module like
+             ;; any other, whose members are lexical (LEXICAL-STRUCTURE-FORM);
+             ;; the scope of its name is the compiler's business.
+             (structure-form
+               (and (member (car dec) '(:structure :structure-alias :structure-app :functor))
+                    (ir-compile-nested-structure
+                     dec (lambda () (compile-decl dec local-exceptions lexical-env)))))
              (wrapped-body
-               (let ((*sml-binding-symbol-env*
-                       (append open-symbol-bindings *sml-binding-symbol-env*))
-                     (*sml-constructor-symbol-env*
-                       (append (local-datatype-constructor-bindings dec)
-                               open-constructor-bindings
-                               *sml-constructor-symbol-env*))
-                     (*sml-local-constructor-arities*
-                       (append (local-datatype-constructor-arities dec)
-                               *sml-local-constructor-arities*)))
-                 (compile-local-decls-into-body
-                  (rest decs)
-                  body
-                  extended-exceptions
-                  (append dec-bindings lexical-env)))))
-        (compile-local-decl dec wrapped-body local-exceptions lexical-env))))
+               (with-structure-scope ((declaration-structure-scope dec))
+                 (let ((*sml-binding-symbol-env*
+                         (append open-symbol-bindings *sml-binding-symbol-env*))
+                       (*sml-constructor-symbol-env*
+                         (append (local-datatype-constructor-bindings dec)
+                                 open-constructor-bindings
+                                 *sml-constructor-symbol-env*))
+                       (*sml-local-constructor-arities*
+                         (append (local-datatype-constructor-arities dec)
+                                 *sml-local-constructor-arities*)))
+                   (compile-local-decls-into-body
+                    (rest decs)
+                    body
+                    extended-exceptions
+                    (append dec-bindings lexical-env))))))
+        (if structure-form
+            (emit-lexical-structure structure-form wrapped-body)
+            (compile-local-decl dec wrapped-body local-exceptions lexical-env)))))
 
 (defun declarations-structure-p (decs)
   "Do DECS declare a structure (LEXICAL-STRUCTURE-FORM)?"
@@ -1642,37 +1750,19 @@ names LEXICAL-ENV binds, which they shadow."
         decs))
 
 (defun compile-local-decls (decs body-asts &optional (local-exceptions nil) lexical-env)
-  (let* ((*sml-hoisting-enabled*
-           ;; The body is compiled before a structure's members are known to
-           ;; be lexical; a function hoisted out of it would not see them.
-           (and *sml-hoisting-enabled* (not (declarations-structure-p decs))))
-         (module-bindings (declarations-local-module-member-bindings decs))
-         (structure-prefixes (module-local-structure-prefixes
-                              decs
-                              (or *sml-module-prefix* "")))
-         (body-env (declarations-body-lexical-env decs lexical-env))
-         (body-exceptions (append (declarations-exposed-exceptions decs)
-                                  local-exceptions))
-         (open-symbol-bindings (declarations-local-open-symbol-bindings decs))
-         (open-constructor-bindings
-           (declarations-local-open-constructor-bindings decs)))
-    (let ((*sml-local-structure-members* (append module-bindings
-                                                 *sml-local-structure-members*))
-          (*sml-local-structure-prefixes* (append structure-prefixes
-                                                 *sml-local-structure-prefixes*)))
-      (let ((compiled-body
-              (let ((*sml-binding-symbol-env*
-                      (append open-symbol-bindings *sml-binding-symbol-env*))
-                    (*sml-constructor-symbol-env*
-                      (append open-constructor-bindings *sml-constructor-symbol-env*))
-                    (*sml-local-constructor-arities*
-                      (append (mapcan #'local-datatype-constructor-arities decs)
-                              *sml-local-constructor-arities*)))
-                `(progn ,@(mapcar (lambda (expr)
-                                    (compile-expr expr body-exceptions body-env))
-                                  body-asts)))))
-        (compile-local-decls-into-body
-         decs compiled-body local-exceptions lexical-env)))))
+  (let ((*sml-hoisting-enabled*
+          ;; A structure's members are only known to be lexical once the
+          ;; scope of its name is compiled; a function hoisted out of it
+          ;; would not see them.
+          (and *sml-hoisting-enabled* (not (declarations-structure-p decs)))))
+    (compile-local-decls-into-body
+     decs
+     (lambda (local-exceptions lexical-env)
+       `(progn ,@(mapcar (lambda (expr)
+                           (compile-expr expr local-exceptions lexical-env))
+                         body-asts)))
+     local-exceptions
+     lexical-env)))
 
 (defun compile-program-decls-body (decs &optional (local-exceptions nil) lexical-env)
   `(progn ,@(compile-program-decls decs local-exceptions lexical-env)))
@@ -1756,14 +1846,6 @@ names LEXICAL-ENV binds, which they shadow."
                                       (local-declaration-lexical-bindings dec)))
     ((member (car dec) '(:type :infix :datatype-replication :expr :signature :open))
      body)
-    ;; A structure declared by `local' or `let' is a module like any other,
-    ;; whose members are lexical (LEXICAL-STRUCTURE-FORM); the scope of its
-    ;; name is the compiler's business.
-    ((member (car dec) '(:structure :structure-alias :structure-app :functor))
-     (emit-lexical-structure
-      (ir-compile-nested-structure
-       dec (lambda () (compile-decl dec local-exceptions lexical-env)))
-      body))
     ((eq (car dec) :exception)
      (let* ((name (local-binding-symbol
                    (second dec) (local-declaration-lexical-bindings dec)))
@@ -1788,41 +1870,12 @@ names LEXICAL-ENV binds, which they shadow."
           (declare (ignorable ,name))
           ,body)))
     ((eq (car dec) :local)
-     (let* ((local-decs (second dec))
-            (body-decs (third dec))
-            (inner-exceptions (append (declarations-exposed-exceptions local-decs)
-                                      local-exceptions))
-            (module-bindings (declarations-local-module-member-bindings local-decs))
-            (structure-prefixes (module-local-structure-prefixes
-                                 local-decs
-                                 (or *sml-module-prefix* "")))
-            (local-bindings (declarations-lexical-bindings local-decs))
-            (open-symbol-bindings
-              (declarations-local-open-symbol-bindings local-decs))
-            (open-constructor-bindings
-              (declarations-local-open-constructor-bindings local-decs))
-            (inner-body
-              (let ((*sml-local-structure-members* (append module-bindings
-                                                           *sml-local-structure-members*))
-                    (*sml-local-structure-prefixes* (append structure-prefixes
-                                                           *sml-local-structure-prefixes*))
-                    (*sml-binding-symbol-env*
-                      (append open-symbol-bindings *sml-binding-symbol-env*))
-                    (*sml-constructor-symbol-env*
-                      (append open-constructor-bindings
-                              *sml-constructor-symbol-env*)))
-                (compile-local-decls-into-body
-                 body-decs
-                 body
-                 inner-exceptions
-                 ;; Each body declaration's bindings come into scope
-                 ;; after it.
-                 (append local-bindings lexical-env)))))
-       (let ((*sml-local-structure-members* (append module-bindings
-                                                    *sml-local-structure-members*))
-             (*sml-local-structure-prefixes* (append structure-prefixes
-                                                    *sml-local-structure-prefixes*)))
-         (compile-local-decls-into-body local-decs inner-body local-exceptions lexical-env))))
+     (compile-local-decls-into-body
+      (second dec)
+      (lambda (local-exceptions lexical-env)
+        (compile-local-decls-into-body (third dec) body local-exceptions lexical-env))
+      local-exceptions
+      lexical-env))
     (t
      (error "Unknown decl in let: ~A" dec))))
 
@@ -2839,18 +2892,18 @@ calls it with the fields of its argument."
      (dolist (member (lookup-sml-module-members-for-compiler
                       (third ast) *sml-local-structure-members*))
        (note-sml-alias-binding
-        (qualify-sml-name (current-qualified-sml-name (second ast)) member)
+        (qualify-sml-name (qualified-structure-declaration-name ast) member)
         (qualify-sml-name (resolve-structure-prefix (third ast)) member)))
      `(alias-sml-structure-alias
        ,(target-sml-package-name)
-       ,(current-qualified-sml-name (second ast))
+       ,(qualified-structure-declaration-name ast)
        ,(resolve-structure-prefix (third ast))))
     ((eq (car ast) :structure-app)
      (compile-structure-application ast local-exceptions lexical-env))
     ((eq (car ast) :functor)
      (compile-functor-declaration ast local-exceptions lexical-env))
     ((eq (car ast) :structure)
-     (let* ((module-name (current-qualified-sml-name (second ast)))
+     (let* ((module-name (qualified-structure-declaration-name ast))
             (members (structure-declaration-members ast))
             ;; A substructure's name denotes it after its declaration (see
             ;; COMPILE-PROGRAM-DECLS); before, e.g. in its own body, it
@@ -2878,41 +2931,20 @@ calls it with the fields of its argument."
     ((eq (car ast) :exception-alias)
      (compile-top-level-exception-alias (second ast) (third ast) lexical-env))
     ((eq (car ast) :local)
-     (let* ((local-decs (second ast))
-            (body-decs (third ast))
-            (inner-exceptions (append (declarations-exposed-exceptions local-decs)
-                                      local-exceptions))
-            (module-bindings (declarations-local-module-member-bindings local-decs))
-            (local-symbol-bindings
-              (declarations-lexical-bindings local-decs))
-            (open-symbol-bindings
-              (declarations-local-open-symbol-bindings local-decs))
-            (open-constructor-bindings
-              (declarations-local-open-constructor-bindings local-decs))
-            (structure-prefixes (module-local-structure-prefixes
-                                 local-decs
-                                 (or *sml-module-prefix* ""))))
-       (let ((*sml-local-structure-members* (append module-bindings
-                                                    *sml-local-structure-members*))
-             (*sml-local-structure-prefixes* (append structure-prefixes
-                                                    *sml-local-structure-prefixes*)))
-         (let ((compiled-body
-                 (let ((*sml-binding-symbol-env*
-                         (append local-symbol-bindings open-symbol-bindings
-                                 *sml-binding-symbol-env*))
-                       (*sml-constructor-symbol-env*
-                         (append open-constructor-bindings
-                                 *sml-constructor-symbol-env*)))
-                   (compile-program-decls-body
-                    body-decs
-                    inner-exceptions
-                    (append local-symbol-bindings lexical-env)))))
-           (let ((*sml-top-level-local* t))
-             (compile-local-decls-into-body
-              local-decs
-              compiled-body
-              local-exceptions
-              lexical-env))))))
+     (let ((top-level-local *sml-top-level-local*)
+           (outer-env lexical-env)
+           (*sml-top-level-local* t))
+       (compile-local-decls-into-body
+        (second ast)
+        (lambda (local-exceptions lexical-env)
+          (let ((*sml-top-level-local* top-level-local)
+                ;; The lexical variables are found before what `open'
+                ;; declarations in the body bring into scope.
+                (*sml-binding-symbol-env* (append (ldiff lexical-env outer-env)
+                                                  *sml-binding-symbol-env*)))
+            (compile-program-decls-body (third ast) local-exceptions lexical-env)))
+        local-exceptions
+        lexical-env)))
 
     (t (error "Unknown Declaration: ~A" ast))))
 
@@ -3071,6 +3103,25 @@ NAME (a substructure when SUBSTRUCTUREP) a structure that opened them has."
      (list :value (second descriptor) (qualify-sml-name (third descriptor) name)))
     (:global
      (list :global (qualify-sml-name (second descriptor) name)))))
+
+(defun functor-scope-substructures-of (descriptor)
+  "The known substructures of the structure DESCRIPTOR describes: (name .
+descriptor) entries."
+  (flet ((entries (members)
+           (loop for name in (remove-duplicates
+                              (loop for member in members
+                                    when (substructure-member-p member)
+                                      collect (subseq member 0 (position #\. member :start 1)))
+                              :test #'string=)
+                 collect (cons name (functor-scope-substructure descriptor name)))))
+    (ecase (first descriptor)
+      (:lexical
+       (append (third descriptor)
+               (loop for opened in (fourth descriptor)
+                     append (functor-scope-substructures-of opened))))
+      (:value (entries (functor-value-known-members (second descriptor) (third descriptor))))
+      (:global (entries (lookup-sml-module-members-for-compiler
+                         (second descriptor) *sml-local-structure-members*))))))
 
 (defun global-sml-member-symbol (qualified-name)
   (or (compile-time-sml-env-symbol qualified-name)
@@ -3691,8 +3742,8 @@ its argument to the value of the structure it builds (see above)."
 the functor builds is bound in a fresh cell, except constructors, which are
 bound to the package's symbols, and the members known only at run time."
   (let* ((argument-strexp (strip-sml-strexp-constraints (fourth ast)))
-         (structure-name (second ast))
-         (target-name (current-qualified-sml-name structure-name))
+         (structure-name (structure-declaration-name ast))
+         (target-name (qualified-structure-declaration-name ast))
          (functor-name (resolve-functor-name (third ast)))
          ;; A functor application or `let' argument is bound to a structure
          ;; of its own first, as in `F (G (X))'.
@@ -3756,47 +3807,68 @@ bound to the package's symbols, and the members known only at run time."
                                       ,functor-name ,instance
                                       ',(mapcar #'first value-specs)))))))
 
-(defun declaration-local-module-member-bindings (dec)
+(defun declaration-structure-scope (dec &optional top-level-p)
+  "The structures that DEC brings into scope: a list of their members, as
+entries for *SML-LOCAL-STRUCTURE-MEMBERS*, of what their names stand for, as
+entries for *SML-LOCAL-STRUCTURE-PREFIXES*, and in a functor body of their
+descriptors, for *FUNCTOR-SCOPE-STRUCTURES*.  A renamed structure
+(`structure S = T') is T itself, but for TOP-LEVEL-P: at top level or in a
+structure S's members are bound under its own name."
+  (note-signature-declaration dec)
   (let ((name (and (consp dec) (second dec))))
-    (case (and (consp dec) (car dec))
-      (:structure
-       (let* ((full-name (current-qualified-sml-name name))
-              (members (structure-declaration-members dec)))
-         (list (cons name members)
-               (cons full-name members))))
-      (:structure-app
-       (let ((full-name (current-qualified-sml-name name))
-             (members (structure-application-members dec)))
-         (list (cons name members)
-               (cons full-name members))))
-      (:structure-alias
-       (let* ((full-name (current-qualified-sml-name name))
-              (source-name (resolve-structure-prefix (third dec)))
-              (members (lookup-sml-module-members-for-compiler
-                        source-name
-                        *sml-local-structure-members*)))
-         (list (cons name members)
-               (cons full-name members))))
-      (otherwise
-       nil))))
+    (labels ((scope (members &optional (full-name (qualified-structure-declaration-name dec)))
+               (list (remove-duplicates (list (cons name members) (cons full-name members))
+                                        :key #'car :test #'string=)
+                     (list (cons name full-name))
+                     (descriptors (list (cons name full-name)))))
+             (descriptors (prefixes)
+               (and *functor-scope-structures*
+                    (loop for (name . full-name) in prefixes
+                          collect (list name :global full-name)))))
+      (case (and (consp dec) (car dec))
+        (:structure (scope (structure-declaration-members dec)))
+        (:structure-app (scope (structure-application-members dec)))
+        (:structure-alias
+         (let ((descriptor (functor-scope-structure (third dec)))
+               (source-name (resolve-structure-prefix (third dec))))
+           (if (and descriptor (not top-level-p))
+               (list nil nil (list (cons name descriptor)))
+               (let ((members (lookup-sml-module-members-for-compiler
+                               source-name
+                               *sml-local-structure-members*)))
+                 (if top-level-p
+                     (scope members)
+                     (scope members source-name))))))
+        (:open
+         (let ((opened (opened-substructures dec)))
+           (list (loop for (name nil . members) in opened
+                       collect (cons name members))
+                 (loop for (name full-name) in opened
+                       collect (cons name (if top-level-p
+                                              (current-qualified-sml-name name)
+                                              full-name)))
+                 (and *functor-scope-structures*
+                      (loop for opened-name in (reverse (split-sml-module-names (second dec)))
+                            for descriptor = (functor-scope-structure opened-name)
+                            append (if descriptor
+                                       (functor-scope-substructures-of descriptor)
+                                       (descriptors
+                                        (loop for (name full-name)
+                                                in (opened-substructures `(:open (,opened-name)))
+                                              collect (cons name full-name)))))))))
+        (:local
+         (with-structure-scope ((declarations-structure-scope (second dec)))
+           (declarations-structure-scope (third dec) top-level-p)))
+        (otherwise (list nil nil nil))))))
 
-(defun declarations-local-module-member-bindings (decs)
-  (let ((bindings nil)
-        (prefixes nil))
-    (dolist (dec decs bindings)
-      (note-signature-declaration dec)
-      (let ((*sml-local-structure-members* (append bindings
-                                                   *sml-local-structure-members*))
-            (*sml-local-structure-prefixes* (append prefixes
-                                                    *sml-local-structure-prefixes*)))
-        (setf bindings
-              (append (declaration-local-module-member-bindings dec)
-                      bindings))
-        (setf prefixes
-              (append (module-local-structure-prefixes
-                       (list dec)
-                       (or *sml-module-prefix* ""))
-                      prefixes))))))
+(defun declarations-structure-scope (decs &optional top-level-p)
+  "What DECLARATION-STRUCTURE-SCOPE gives for all of DECS, the newest first."
+  (let ((scope (list nil nil nil)))
+    (dolist (dec decs scope)
+      (setf scope (mapcar #'append
+                          (with-structure-scope (scope)
+                            (declaration-structure-scope dec top-level-p))
+                          scope)))))
 
 (defun declaration-binding-symbol-bindings (dec)
   (case (and (consp dec) (car dec))
@@ -3822,9 +3894,12 @@ bound to the package's symbols, and the members known only at run time."
                 (dolist (member (lookup-sml-module-members-for-compiler
                                  global-name
                                  *sml-local-structure-members*))
-                  (push (cons member
-                              (sml-bound-symbol (qualify-sml-name source member)))
-                        bindings)))))))))
+                  ;; Substructures' members are found by the substructure's
+                  ;; name (DECLARATION-STRUCTURE-SCOPE).
+                  (unless (substructure-member-p member)
+                    (push (cons member
+                                (sml-bound-symbol (qualify-sml-name source member)))
+                          bindings))))))))))
     (:local
      (mapcar (lambda (name)
                (cons name (current-binding-symbol name)))
@@ -3850,7 +3925,7 @@ bound to the package's symbols, and the members known only at run time."
                             *sml-local-structure-members*))
              (let* ((source-symbol (sml-visible-symbol (qualify-sml-name source member)))
                     (canonical (sml-constructor-canonical-symbol source-symbol)))
-               (when canonical
+               (when (and canonical (not (substructure-member-p member)))
                  (push (cons member canonical) bindings))))))))
     (:local
      (mapcan #'declaration-constructor-symbol-bindings (third dec)))
@@ -3898,29 +3973,29 @@ compiled declarations are being recorded."
              (form (multiple-value-call #'note-compiled-sml-declaration
                      dec (compile-recorded-decl dec local-exceptions lexical-env)))
              (extended-exceptions (extend-local-exceptions local-exceptions dec))
-             (module-bindings (declaration-local-module-member-bindings dec))
              (symbol-bindings (declaration-binding-symbol-bindings dec))
-             (constructor-bindings (declaration-constructor-symbol-bindings dec))
-             (structure-prefixes (and *sml-module-prefix*
-                                      (module-local-structure-prefixes
-                                       (list dec) *sml-module-prefix*))))
+             (constructor-bindings (declaration-constructor-symbol-bindings dec)))
         (cons form
-              (let ((*sml-local-structure-members* (append module-bindings
-                                                           *sml-local-structure-members*))
-                    (*sml-local-structure-prefixes* (append structure-prefixes
-                                                           *sml-local-structure-prefixes*))
-                    (*sml-binding-symbol-env* (append symbol-bindings
-                                                     *sml-binding-symbol-env*))
-                    (*sml-constructor-symbol-env* (append constructor-bindings
-                                                          *sml-constructor-symbol-env*)))
-                (compile-program-decls (rest decs)
-                                       extended-exceptions
-                                       lexical-env))))))
+              (with-structure-scope ((declaration-structure-scope dec t))
+                (let ((*sml-binding-symbol-env* (append symbol-bindings
+                                                        *sml-binding-symbol-env*))
+                      (*sml-constructor-symbol-env* (append constructor-bindings
+                                                            *sml-constructor-symbol-env*)))
+                  (compile-program-decls (rest decs)
+                                         extended-exceptions
+                                         ;; What DEC binds hides the variables
+                                         ;; of a `local' around it.
+                                         (remove-if (lambda (variable)
+                                                      (assoc variable symbol-bindings
+                                                             :test #'equal))
+                                                    lexical-env
+                                                    :key #'car))))))))
 
 (defun compile-program (ast)
   (if (eq (car ast) :program)
       (let ((*sml-unit-cells* (make-hash-table :test #'equal))
             (*sml-unit-cell-counts* (make-hash-table :test #'equal))
-            (*sml-unit-functors* (make-hash-table :test #'equal)))
+            (*sml-unit-functors* (make-hash-table :test #'equal))
+            (*sml-local-structure-names* (name-local-structures ast)))
         `(progn ,@(compile-program-decls (cdr ast))))
       (error "Not a program AST.")))

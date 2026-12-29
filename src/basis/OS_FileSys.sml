@@ -3,7 +3,6 @@
  *
  * Standard ML Basis Library
  *
- * Note: Incomplete.
  *)
 
 structure OS =
@@ -32,17 +31,25 @@ struct
     val fullPath = use{b = "OS.FileSys.fullPath"} : string -> string
     val realPath = fullPath
     val modTime  = use{b = "OS.FileSys.modTime"} : string -> Time.time
-    (* The run time cannot set a file's times. *)
     val setTime = use{b = "OS.FileSys.setTime"} : string * Time.time option -> unit
     val fileSize = use{b = "OS.FileSys.fileSize"} : string -> Position.int
     val remove   = use{b = "OS.FileSys.remove"} : string -> unit
     val rename   = use{b = "OS.FileSys.rename"}
                      : {old : string, new : string} -> unit
     datatype access_mode = A_READ | A_WRITE | A_EXEC
-    (* The run time cannot test permissions: a file is accessible in every
-     * mode if it exists. *)
     val exists   = use{b = "OS.FileSys.exists"} : string -> bool
-    fun access(name, modes : access_mode list) = exists name
+    val may      = use{b = "OS.FileSys.access"} : string * string -> bool
+    fun access(name, modes) =
+        exists name andalso
+        List.all (fn mode => may(name, case mode of A_READ => "r" | A_WRITE => "w" | A_EXEC => "x"))
+                 modes
     val tmpName  = use{b = "OS.FileSys.tmpName"} : unit -> string
+    val readLink = use{b = "OS.FileSys.readLink"} : string -> string
+
+    (* A file is known by its full path, without symbolic links. *)
+    type file_id = string
+    val fileId   = fullPath
+    fun hash id  = CharVector.foldl (fn (c, h) => 0w31 * h + Word.fromInt(Char.ord c)) 0w7 id
+    val compare  = String.compare
   end
 end;

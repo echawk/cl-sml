@@ -8,7 +8,8 @@
  *)
 
 structure Word      = struct type word = word end
-structure LargeWord = struct type word = word end
+(* cl-sml: the type of Word64 *)
+structure LargeWord :> sig eqtype word end = struct type word = word end
 
 signature WORD =
 sig
@@ -17,6 +18,10 @@ sig
   val toLarge : word -> LargeWord.word
   val toLargeX : word -> LargeWord.word
   val fromLarge : LargeWord.word -> word
+  (* deprecated synonyms of the three above *)
+  val toLargeWord : word -> LargeWord.word
+  val toLargeWordX : word -> LargeWord.word
+  val fromLargeWord : LargeWord.word -> word
   val toLargeInt : word -> LargeInt.int
   val toLargeIntX : word -> LargeInt.int
   val fromLargeInt : LargeInt.int -> word

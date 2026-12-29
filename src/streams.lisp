@@ -48,21 +48,23 @@ variable holds at the time, which a REPL or a caller may rebind."
        (let ((length (ignore-errors (file-length stream))))
          (and length (plusp length)))))
 
-(defun sml-text-chunk (stream)
-  "The characters STREAM has ready, at least one unless it is at its end."
+(defun sml-text-chunk (stream standard)
+  "The characters STREAM has ready, at least one unless it is at its end.
+STANDARD: see SML-READ-TEXT-CHAR."
   (cond
     ((not (open-stream-p stream)) "")
-    ((sml-host-file-p stream)
+    ((and (not standard) (sml-host-file-p stream))
      (let* ((buffer (make-string 4096))
             (end (read-sequence buffer stream)))
        (if (= end (length buffer)) buffer (subseq buffer 0 end))))
-    (t (let ((first (read-char stream nil nil)))
+    (t (let ((first (sml-read-text-char stream standard)))
          (if first
              (with-output-to-string (out)
                (write-char first out)
                (loop repeat 4095
-                     while (listen stream)
-                     for char = (read-char stream nil nil)
+                     while (or (and *sml-pending-input* (assoc stream *sml-pending-input*))
+                               (listen stream))
+                     for char = (sml-read-text-char stream standard)
                      while char
                      do (write-char char out)))
              "")))))
@@ -109,7 +111,7 @@ STREAM has yet to give."
        (flet ((host () (sml-text-io-stream stream)))
          (make-sml-in-source
           :stream stream :empty ""
-          :read (lambda () (sml-text-chunk (host)))
+          :read (lambda () (sml-text-chunk (host) (keywordp stream)))
           :ready (lambda () (sml-host-ready-p (host)))
           :close (lambda (function) (sml-close-stream (host) function)))))))
 
@@ -315,7 +317,7 @@ second is the stream CELL then holds."
   (let ((host (sml-out-host out)))
     (with-sml-output (host function)
       (if (sml-out-textual out)
-          (if (characterp data) (write-char data host) (write-string data host))
+          (sml-write-text data host (keywordp (sml-out-stream out)))
           (flet ((put (byte) (write-byte (ldb (byte 8 0) byte) host)))
             (if (integerp data) (put data) (map nil #'put data))))
       (when (case (sml-out-mode out)

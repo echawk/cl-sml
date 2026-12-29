@@ -155,9 +155,10 @@ M3 as built:
   not the innermost value declaration as in HaMLet (Section 4.11, item 1,
   leaves the scope to the implementation). HOL's `Count.sml` needs this
   (`val l = [#ABS, #COMB, ...]` resolved by a later function). To stay
-  sound, a binding whose type still contains an unresolved row is not
-  generalised at all (like an overloaded variable, but the whole type, so
-  field types stay shared until the row is known). A row never resolved
+  sound, the unresolved row of a binding's type is not generalised: every
+  use shares the fields that the row does not name.  The types of the
+  fields it names are (since 2026-12-29; HOL's `HOLSourceParser.sml` uses
+  such a function, `{elem, close, ...}`, at several element types). A row never resolved
   is still an error at the end of the top-level declaration.
   `native-diff.lisp` counts programs HaMLet rejects only for an
   unresolved flexible record as `expected-native-accepts`.

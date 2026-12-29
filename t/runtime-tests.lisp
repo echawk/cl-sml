@@ -966,7 +966,7 @@
     (is (= 1 (primitive "Word.>>" (cl-sml::sml-tuple (expt 2 61) 61))))
     (is (= (1- (expt 2 62)) (primitive "Word.~>>" (cl-sml::sml-tuple (expt 2 61) 61))))
     (is (= -1 (primitive "Word8.toIntX" 255)))
-    (is (= (1- (expt 2 62)) (primitive "Word8.toLargeX" 255)))
+    (is (= (1- (expt 2 64)) (primitive "Word8.toLargeX" 255)))
     (is (= #xfe (primitive "Word8.<<" (cl-sml::sml-tuple #xff 1))))
     (is (= #xc0 (primitive "Word8.~>>" (cl-sml::sml-tuple #x80 1))))))
 

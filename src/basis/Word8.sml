@@ -13,9 +13,12 @@ struct
 
   val wordSize            = 8
 
-  val toLarge             = use{b = "Word8.toLarge"} : word -> Word.word
-  val toLargeX            = use{b = "Word8.toLargeX"}: word -> Word.word
-  val fromLarge           = use{b = "Word8.fromLarge"}: Word.word ->word
+  val toLarge             = use{b = "Word8.toLarge"} : word -> LargeWord.word
+  val toLargeX            = use{b = "Word8.toLargeX"}: word -> LargeWord.word
+  val fromLarge           = use{b = "Word8.fromLarge"}: LargeWord.word -> word
+  val toLargeWord         = toLarge
+  val toLargeWordX        = toLargeX
+  val fromLargeWord       = fromLarge
   val toInt               = use{b = "Word8.toInt"} : word -> Int.int
   val toIntX              = use{b = "Word8.toIntX"} : word -> Int.int
   val fromInt             = use{b = "Word8.fromInt"} : Int.int -> word
@@ -47,12 +50,12 @@ struct
   fun min(i, j)           = if i < j then i else j
   fun max(i, j)           = if i > j then i else j
 
-  fun fmt radix i         = Word.fmt radix (toLarge i)
+  fun fmt radix i         = Word.fmt radix (Word.fromInt(toInt i))
   fun scan radix getc src = case Word.scan radix getc src of
                               NONE => NONE
                             | SOME(w, src') =>
                                 if Word.>(w, 0wxff) then raise Overflow else
-                                SOME(fromLarge w, src')
+                                SOME(fromInt(Word.toInt w), src')
   val toString            = fmt StringCvt.HEX
   val fromString          = StringCvt.scanString(scan StringCvt.HEX)
 end;

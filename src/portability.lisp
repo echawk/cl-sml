@@ -396,3 +396,47 @@ float conversions differ between implementations."
                   (setf m- 1 m+ 2 r (* f 4) s (* (expt 2 (- 1 e)) 2))
                   (setf r (* f 2) s (* (expt 2 (- e)) 2) m+ 1 m- 1))))
         (scale)))))
+
+;;; Files.  Where the host has no function for it, a command does it.
+
+(defun portable-run-file-command (&rest command)
+  "Run COMMAND, a program and its arguments; its output, and true when it
+succeeds."
+  (multiple-value-bind (output error status)
+      (uiop:run-program command :ignore-error-status t :output '(:string :stripped t))
+    (declare (ignore error))
+    (values output (eql status 0))))
+
+(defun portable-file-access-p (path mode)
+  "May this process read (MODE #\\r), write (#\\w) or execute (#\\x) the file
+that the string PATH names?"
+  #+(and sbcl unix)
+  (zerop (sb-alien:alien-funcall
+          (sb-alien:extern-alien "access" (function sb-alien:int sb-alien:c-string sb-alien:int))
+          path (ecase mode (#\r 4) (#\w 2) (#\x 1))))
+  #-(and sbcl unix)
+  (nth-value 1 (portable-run-file-command "test" (format nil "-~C" mode) path)))
+
+(defun portable-rename-file (old new)
+  "Give the file or directory OLD the name NEW, both strings; true when that
+succeeds.  (RENAME-FILE would fill in what NEW lacks from OLD.)"
+  #+(and sbcl unix)
+  (values (sb-unix:unix-rename old new))
+  #-(and sbcl unix)
+  (nth-value 1 (portable-run-file-command "mv" "-f" "--" old new)))
+
+(defun portable-read-link (path)
+  "Where the symbolic link that the string PATH names leads."
+  (values (portable-run-file-command "readlink" "--" path)))
+
+(defun portable-set-file-time (path seconds)
+  "Set the times of the file PATH to SECONDS since 1970, or to now when NIL;
+true when that succeeds."
+  (nth-value 1 (if seconds
+                   (portable-run-file-command
+                    "env" "TZ=UTC0" "touch" "-t"
+                    (multiple-value-bind (second minute hour day month year)
+                        (decode-universal-time (+ seconds 2208988800) 0)
+                      (format nil "~4,'0D~2,'0D~2,'0D~2,'0D~2,'0D.~2,'0D" year month day hour minute second))
+                    "--" path)
+                   (portable-run-file-command "touch" "--" path))))

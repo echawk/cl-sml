@@ -3,7 +3,6 @@
  *
  * Standard ML Basis Library
  *
- * Note: Incomplete.
  *)
 
 signature OS_FILE_SYS =
@@ -19,9 +18,7 @@ sig
   val rmDir : string -> unit
   val isDir : string -> bool
   val isLink : string -> bool
-(*
   val readLink : string -> string
-*)
   (* cl-sml *)
   val fullPath : string -> string
   val realPath : string -> string
@@ -34,10 +31,8 @@ sig
   datatype access_mode = A_READ | A_WRITE | A_EXEC
   val access : string * access_mode list -> bool
   val tmpName : unit -> string
-(*
   eqtype file_id
   val fileId : string -> file_id
   val hash : file_id -> word
   val compare : file_id * file_id -> order
-*)
 end;

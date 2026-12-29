@@ -88,7 +88,8 @@
   (is (equal "hello" (parse-exp (format nil "\"\\~%   \\hello\""))))
   (is (equal "" (parse-exp (format nil "\"\\~%\\\""))))
   ;; Bytes outside ASCII are taken literally.
-  (is (equal (format nil "caf~C" (code-char 233))
+  ;; A program's text is UTF-8, and its strings hold the bytes.
+  (is (equal (format nil "caf~C~C" (code-char #xC3) (code-char #xA9))
              (parse-exp (format nil "\"caf~C\"" (code-char 233)))))
   (signals sml-syntax-error (parse-exp "\"\\q\""))
   (signals sml-syntax-error (parse-exp "\"\\06\""))

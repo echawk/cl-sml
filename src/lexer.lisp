@@ -228,9 +228,10 @@ with an :EOF token.  Signals SML-SYNTAX-ERROR on a lexical error."
                       (unless (and (<= (+ i 5) end)
                                    (every #'hex-digit-p (subseq text (1+ i) (+ i 5))))
                         (fail escape-start "\\u must be followed by four hexadecimal digits"))
-                      (write-char (code-char (parse-integer text :start (1+ i) :end (+ i 5)
-                                                                 :radix 16))
-                                  out)
+                      (let ((code (parse-integer text :start (1+ i) :end (+ i 5) :radix 16)))
+                        (when (> code 255)
+                          (fail escape-start "character code ~D is out of range" code))
+                        (write-char (code-char code) out))
                       (incf i 5))
                      (t
                       (cond
@@ -267,9 +268,12 @@ with an :EOF token.  Signals SML-SYNTAX-ERROR on a lexical error."
                         (incf i)
                         (lex-escape literal-start out))
                        (t
-                        ;; Printable characters, and bytes outside ASCII
-                        ;; (SML97 strings are 8-bit) are taken literally.
-                        (write-char ch out)
+                        ;; Printable characters are taken literally, and
+                        ;; those outside ASCII as the bytes of their UTF-8.
+                        (if (< (char-code ch) 128)
+                            (write-char ch out)
+                            (dolist (code (sml-encode-character ch))
+                              (write-char (code-char code) out)))
                         (incf i)))))))
              (lex-alnum-id ()
                (let ((id-start i))

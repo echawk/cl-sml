@@ -1906,7 +1906,9 @@ stream of BinIO -> its SML-IN-CELL or SML-OUT-CELL.")
       (sml-text-io-output (sml-tuple :text-io-stdout (princ-to-string value)))
       (let ((stream *standard-output*))
         (with-sml-stream-lock (stream)
-          (princ value stream))
+          (if (stringp value)
+              (sml-write-text value stream t)
+              (princ value stream)))
         (sml-unit))))
 
 (defun sml-exn-name-primitive (value)
@@ -1974,9 +1976,156 @@ stream of BinIO -> its SML-IN-CELL or SML-OUT-CELL.")
          (error "Invalid SML TextIO stream: ~S" stream)))))
 
 (defparameter *sml-external-format* :utf-8
-  "The encoding of SML source files, of the files TextIO opens and of the
-Common Lisp cl-sml writes.  Implementations disagree on the default (ECL
-follows the locale, ABCL the JVM), so it is always given explicitly.")
+  "The encoding of SML source files and of the Common Lisp cl-sml writes.
+Implementations disagree on the default (ECL follows the locale, ABCL the
+JVM), so it is always given explicitly.")
+
+;;; Characters.  SML's are the numbers 0 to 255, so that text beyond ASCII is
+;;; a string of bytes (UTF-8 nearly always), as in the other SML systems.
+;;; The files that TextIO opens are read and written byte by byte.  A Lisp
+;;; string or stream has whole characters: SML's strings are encoded where
+;;; they come from one (string constants in a source, the standard input,
+;;; names of files) and decoded where they go to one (the standard output).
+
+(defparameter *sml-text-file-format* :latin-1
+  "The external format of the files TextIO opens: a character for a byte.")
+
+(defconstant +sml-raw-byte-base+ #xF700
+  "READ-SML-SOURCE-FILE reads a byte B that is not part of UTF-8 text as the
+private-use character of this code plus B.")
+
+(defun sml-ascii-string-p (string)
+  (declare (string string))
+  (if (typep string '(simple-array character (*)))
+      (locally (declare (type (simple-array character (*)) string)
+                        (optimize speed (safety 0)))
+        (loop for c across string always (< (char-code c) 128)))
+      (loop for c across string always (< (char-code c) 128))))
+
+(defun sml-encode-character (char)
+  "The codes of the bytes that stand for CHAR of a Lisp string."
+  (let ((code (char-code char)))
+    (flet ((tail (position) (logior #x80 (ldb (byte 6 position) code))))
+      (cond ((< code #x80) (list code))
+            ((<= (+ +sml-raw-byte-base+ #x80) code (+ +sml-raw-byte-base+ #xFF))
+             (list (- code +sml-raw-byte-base+)))
+            ((< code #x800) (list (logior #xC0 (ash code -6)) (tail 0)))
+            ((< code #x10000) (list (logior #xE0 (ash code -12)) (tail 6) (tail 0)))
+            (t (list (logior #xF0 (ash code -18)) (tail 12) (tail 6) (tail 0)))))))
+
+(defun sml-encode-string (string)
+  "The SML string, of bytes, for the Lisp string STRING."
+  (if (sml-ascii-string-p string)
+      string
+      (with-output-to-string (out)
+        (loop for char across string
+              do (dolist (code (sml-encode-character char))
+                   (write-char (code-char code) out))))))
+
+(defun sml-character-size (string start)
+  "The number of bytes of the UTF-8 character at START of the SML string
+STRING, as its first byte tells, and how many of them STRING has there; 1
+when they are not UTF-8."
+  (let* ((code (char-code (char string start)))
+         (size (cond ((< code #xC2) 1) ((< code #xE0) 2) ((< code #xF0) 3) ((< code #xF5) 4) (t 1)))
+         (present (loop for i from (1+ start) below (min (length string) (+ start size))
+                        while (= (logand (char-code (char string i)) #xC0) #x80)
+                        count t)))
+    (cond ((= (1+ present) size) (values size size))
+          ((= (+ start 1 present) (length string)) (values size (1+ present)))
+          (t (values 1 1)))))
+
+(defun sml-decode-string (string)
+  "The Lisp string for the SML string STRING, of bytes: its UTF-8 text.
+Bytes that are not UTF-8 become the characters of their codes."
+  (if (sml-ascii-string-p string)
+      string
+      (with-output-to-string (out)
+        (loop with i = 0
+              while (< i (length string))
+              do (let ((code (char-code (char string i))))
+                   (multiple-value-bind (size present) (sml-character-size string i)
+                     (cond
+                       ((or (= size 1) (< present size))
+                        (write-char (code-char code) out)
+                        (incf i))
+                       (t
+                        (let ((result (ldb (byte (- 7 size) 0) code)))
+                          (loop repeat (1- size)
+                                do (setf result (logior (ash result 6)
+                                                        (logand #x3F (char-code (char string (incf i)))))))
+                          (incf i)
+                          (if (or (<= #xD800 result #xDFFF) (>= result char-code-limit)
+                                  (not (code-char result)))
+                              (write-char #\? out)
+                              (write-char (code-char result) out)))))))))))
+
+(defvar *sml-pending-output* nil
+  "Alist from a Lisp output stream to the bytes at the end of what SML wrote
+that are the beginning of a UTF-8 character.")
+
+(defun sml-write-text (data host standard)
+  "Write DATA, an SML string or character, to the stream HOST, which is one
+of Lisp's (STANDARD), whose characters are not bytes, or one TextIO opened."
+  (if (or (not standard)
+          (and (null *sml-pending-output*)
+               (if (characterp data) (< (char-code data) 128) (sml-ascii-string-p data))))
+      (if (characterp data) (write-char data host) (write-string data host))
+      (let* ((pending (assoc host *sml-pending-output*))
+             (text (concatenate 'string (cdr pending) (string data)))
+             ;; the start of a character that TEXT ends in
+             (end (or (loop for i from (max 0 (- (length text) 3)) below (length text)
+                            when (multiple-value-bind (size present) (sml-character-size text i)
+                                   (< present size))
+                              return i)
+                      (length text))))
+        (when pending
+          (setf *sml-pending-output* (remove pending *sml-pending-output*)))
+        (write-string (sml-decode-string (subseq text 0 end)) host)
+        (when (< end (length text))
+          (push (cons host (subseq text end)) *sml-pending-output*)))))
+
+(defun sml-write-pending-text (host)
+  "Write what HOST still has to get as it is, when it is flushed or closed."
+  (let ((pending (and *sml-pending-output* (assoc host *sml-pending-output*))))
+    (when pending
+      (setf *sml-pending-output* (remove pending *sml-pending-output*))
+      (write-string (sml-decode-string (cdr pending)) host))))
+
+(defvar *sml-pending-input* nil
+  "Alist from a Lisp input stream to the characters for the further bytes of
+the character that SML is reading from it.")
+
+(defun sml-read-text-char (host standard &optional peek)
+  "The next character of the stream HOST for SML (see SML-WRITE-TEXT), or
+NIL at its end; PEEK leaves it there."
+  (if (not standard)
+      (if peek (peek-char nil host nil nil) (read-char host nil nil))
+      (let ((pending (and *sml-pending-input* (assoc host *sml-pending-input*))))
+        (unless pending
+          (let ((char (if peek (peek-char nil host nil nil) (read-char host nil nil))))
+            (when (or (null char) (< (char-code char) 128))
+              (return-from sml-read-text-char char))
+            (when peek (read-char host nil nil))
+            (setf pending (cons host (mapcar #'code-char (sml-encode-character char))))
+            (push pending *sml-pending-input*)))
+        (prog1 (second pending)
+          (unless peek
+            (pop (cdr pending))
+            (unless (cdr pending)
+              (setf *sml-pending-input* (remove pending *sml-pending-input*))))))))
+
+(defun read-sml-source-file (pathname)
+  "The text of the SML source file PATHNAME, of characters (*SML-EXTERNAL-FORMAT*),
+or when it is not that, with its bytes as LEX-SML-PROGRAM knows them."
+  (handler-case (uiop:read-file-string pathname :external-format *sml-external-format*)
+    (file-error (condition) (error condition))
+    (error ()
+      (map 'string (lambda (char)
+                     (if (< (char-code char) 128)
+                         char
+                         (code-char (+ +sml-raw-byte-base+ (char-code char)))))
+           (uiop:read-file-string pathname :external-format *sml-text-file-format*)))))
 
 (defun sml-io-cause (message)
   "The cause of an IO.Io exception: OS.SysErr (MESSAGE, NONE)."
@@ -2002,7 +2151,14 @@ the Basis's exception CAUSE, a name, or else OS.SysErr with MESSAGE."
 (defun sml-native-pathname (path)
   "The file SML calls PATH.  `*', `?', `[' and `~' in it are ordinary
 characters, not the wildcards and home directory of a Lisp namestring."
-  (if (stringp path) (uiop:parse-native-namestring path) path))
+  (if (stringp path) (uiop:parse-native-namestring (sml-decode-string path)) path))
+
+(defun sml-host-name (path)
+  "The full name of the file SML calls PATH, for the host's own functions."
+  (uiop:native-namestring
+   (merge-pathnames (sml-native-pathname path)
+                    (uiop:ensure-directory-pathname (or (uiop:absolute-pathname-p *default-pathname-defaults*)
+                                                        (uiop:getcwd))))))
 
 (defun sml-stream-name (stream)
   "The name of STREAM in an IO.Io exception."
@@ -2010,7 +2166,8 @@ characters, not the wildcards and home directory of a Lisp namestring."
         ((eq stream *standard-output*) "<stdout>")
         ((eq stream *error-output*) "<stderr>")
         ((typep stream 'file-stream)
-         (or (ignore-errors (uiop:native-namestring (pathname stream))) "<file>"))
+         (or (ignore-errors (sml-encode-string (uiop:native-namestring (pathname stream))))
+             "<file>"))
         (t "<stream>")))
 
 (defmacro with-sml-stream-errors ((stream function) &body body)
@@ -2019,7 +2176,7 @@ host's stream errors raised as IO.Io."
   `(handler-case (progn ,@body)
      (stream-error (condition)
        (sml-raise-io ,function (sml-stream-name ,stream)
-                     (remove #\Newline (princ-to-string condition))))))
+                     (sml-encode-string (remove #\Newline (princ-to-string condition)))))))
 
 (defun sml-check-out-stream-open (stream function)
   (unless (open-stream-p stream)
@@ -2053,6 +2210,7 @@ when STREAM is closed."
   (with-sml-stream-lock (stream)
     (when (open-stream-p stream)
       (with-sml-stream-errors (stream function)
+        (sml-write-pending-text stream)
         (finish-output stream))))
   (sml-unit))
 
@@ -2061,25 +2219,25 @@ when STREAM is closed."
 when the file cannot be opened."
   (or (handler-case (apply #'open (sml-native-pathname path) options)
         (file-error (condition)
-          (sml-raise-io function path (princ-to-string condition))))
+          (sml-raise-io function path (sml-encode-string (princ-to-string condition)))))
       (sml-raise-io function path "No such file or directory")))
 
 (defun sml-text-io-open-in (path)
   (sml-open-file "TextIO.openIn" path
                  :direction :input :element-type 'character
-                 :external-format *sml-external-format*
+                 :external-format *sml-text-file-format*
                  :if-does-not-exist nil))
 
 (defun sml-text-io-open-out (path)
   (sml-open-file "TextIO.openOut" path
                  :direction :output :element-type 'character
-                 :external-format *sml-external-format*
+                 :external-format *sml-text-file-format*
                  :if-exists :supersede :if-does-not-exist :create))
 
 (defun sml-text-io-open-append (path)
   (sml-open-file "TextIO.openAppend" path
                  :direction :output :element-type 'character
-                 :external-format *sml-external-format*
+                 :external-format *sml-text-file-format*
                  :if-exists :append :if-does-not-exist :create))
 
 (defun sml-text-io-close-in (stream)
@@ -2107,7 +2265,7 @@ when the file cannot be opened."
              (with-sml-input (input function "")
                (with-output-to-string (output)
                  (loop repeat count
-                       for char = (read-char input nil nil)
+                       for char = (sml-read-text-char input (keywordp stream))
                        while char
                        do (write-char char output)))))))))
 
@@ -2117,7 +2275,7 @@ when the file cannot be opened."
         (sml-cell-read cell #'sml-in-available "TextIO.input")
         (let ((input (sml-text-io-stream stream)))
           (with-sml-input (input "TextIO.input" "")
-            (sml-text-chunk input))))))
+            (sml-text-chunk input (keywordp stream)))))))
 
 (defun sml-text-io-input1 (stream)
   (let ((char (let ((cell (sml-stream-cell stream)))
@@ -2125,7 +2283,7 @@ when the file cannot be opened."
                     (sml-cell-read cell #'sml-in-element "TextIO.input1")
                     (let ((input (sml-text-io-stream stream)))
                       (with-sml-input (input "TextIO.input1" nil)
-                        (read-char input nil nil)))))))
+                        (sml-read-text-char input (keywordp stream))))))))
     (if char
         (sml-some-value char)
         (sml-none-value))))
@@ -2141,7 +2299,7 @@ when the file cannot be opened."
            (let ((input (sml-text-io-stream stream)))
              (with-sml-input (input "TextIO.inputAll" "")
                (with-output-to-string (output)
-                 (loop for char = (read-char input nil nil)
+                 (loop for char = (sml-read-text-char input (keywordp stream))
                        while char
                        do (write-char char output)))))))))
 
@@ -2155,11 +2313,11 @@ the stream ends without one; NONE at the end of the stream."
           (t
            (let ((input (sml-text-io-stream stream)))
              (with-sml-input (input "TextIO.inputLine" (sml-none-value))
-               (if (null (peek-char nil input nil nil))
+               (if (null (sml-read-text-char input (keywordp stream) t))
                    (sml-none-value)
                    (sml-some-value
                     (with-output-to-string (output)
-                      (loop for char = (read-char input nil nil)
+                      (loop for char = (sml-read-text-char input (keywordp stream))
                             do (write-char (or char #\Newline) output)
                             until (or (null char) (char= char #\Newline))))))))))))
 
@@ -2169,7 +2327,7 @@ the stream ends without one; NONE at the end of the stream."
                     (values (sml-in-element (sml-in-cell-in cell) "TextIO.lookahead"))
                     (let ((input (sml-text-io-stream stream)))
                       (with-sml-input (input "TextIO.lookahead" nil)
-                        (peek-char nil input nil nil)))))))
+                        (sml-read-text-char input (keywordp stream) t)))))))
     (if char
         (sml-some-value char)
         (sml-none-value))))
@@ -2181,7 +2339,7 @@ the stream ends without one; NONE at the end of the stream."
           (t
            (let ((input (sml-text-io-stream stream)))
              (with-sml-input (input "TextIO.endOfStream" t)
-               (null (peek-char nil input nil nil))))))))
+               (null (sml-read-text-char input (keywordp stream) t))))))))
 
 (defun sml-text-io-output (tuple)
   (let ((cell (sml-stream-cell (sml-tuple-first tuple))))
@@ -2190,7 +2348,7 @@ the stream ends without one; NONE at the end of the stream."
           (t
            (let ((output (sml-text-io-stream (sml-tuple-first tuple))))
              (with-sml-output (output "TextIO.output")
-               (write-string (sml-tuple-second tuple) output)))
+               (sml-write-text (sml-tuple-second tuple) output (keywordp (sml-tuple-first tuple)))))
            (sml-unit)))))
 
 (defun sml-text-io-output1 (tuple)
@@ -2200,7 +2358,7 @@ the stream ends without one; NONE at the end of the stream."
           (t
            (let ((output (sml-text-io-stream (sml-tuple-first tuple))))
              (with-sml-output (output "TextIO.output1")
-               (write-char (sml-tuple-second tuple) output)))
+               (sml-write-text (sml-tuple-second tuple) output (keywordp (sml-tuple-first tuple)))))
            (sml-unit)))))
 
 (defun sml-text-io-flush-out (stream)
@@ -2373,8 +2531,12 @@ daylight saving time is in effect.  Times the host cannot decode (before
 
 (defun sml-time-now (unit)
   "Time.now: nanoseconds since the Unix epoch, to the precision of the
-internal real time."
+host's clock."
   (declare (ignore unit))
+  #+sbcl
+  (multiple-value-bind (seconds microseconds) (sb-ext:get-time-of-day)
+    (+ (* seconds 1000000000) (* microseconds 1000)))
+  #-sbcl
   (destructuring-bind (universal . internal)
       (or *sml-real-time-base*
           (setf *sml-real-time-base*
@@ -2390,7 +2552,7 @@ internal real time."
   "BODY, with file errors raised as OS.SysErr."
   `(handler-case (progn ,@body)
      (file-error (condition)
-       (sml-raise-sys-err (princ-to-string condition)))))
+       (sml-raise-sys-err (sml-encode-string (princ-to-string condition))))))
 
 (defun sml-directory-pathname (path)
   "The directory SML calls PATH."
@@ -2403,7 +2565,7 @@ internal real time."
 (defun sml-path-string (pathname)
   "What SML calls the file or directory PATHNAME: no escapes, and no `/' at
 the end but the root's."
-  (let ((string (uiop:native-namestring pathname)))
+  (let ((string (sml-encode-string (uiop:native-namestring pathname))))
     (if (and (> (length string) 1) (uiop:string-suffix-p string "/"))
         (subseq string 0 (1- (length string)))
         string)))
@@ -2443,6 +2605,8 @@ the end but the root's."
     (let ((directory (sml-directory-pathname path)))
       (unless (uiop:directory-exists-p directory)
         (sml-raise-sys-err (format nil "~A: no such directory" path)))
+      ;; for the commands that OS.Process.system runs
+      (uiop:chdir (truename directory))
       (setf *default-pathname-defaults* (truename directory))))
   (sml-unit))
 
@@ -2608,6 +2772,33 @@ exponent E with X = 0.D1...DN * 10^E, as Real.toDecimal has them."
   (multiple-value-bind (e digits) (portable-flonum-to-digits x)
     (sml-tuple (map 'list #'digit-char-p digits) e)))
 
+(defun sml-real-to-bits (x)
+  "The 64 bits of the double X."
+  (cond ((sml-real-nan-p x) #x7FF8000000000000)
+        ((sml-real-infinite-p x) (if (plusp x) #x7FF0000000000000 #xFFF0000000000000))
+        (t (multiple-value-bind (f e) (integer-decode-float (abs x))
+             (loop while (and (< e -1074) (plusp f)) ; a normalized subnormal
+                   do (setf f (ash f -1) e (1+ e)))
+             (logior (if (minusp (float-sign x)) (ash 1 63) 0)
+                     (cond ((zerop f) 0)
+                           ((logbitp 52 f) (logior (ash (+ e 1075) 52) (ldb (byte 52 0) f)))
+                           (t f)))))))
+
+(defun sml-real-from-bits (bits)
+  "The double of 64 BITS."
+  (let* ((exponent (ldb (byte 11 52) bits))
+         (fraction (ldb (byte 52 0) bits))
+         (magnitude
+           (cond ((< exponent 2047)
+                  (with-portable-float-traps-masked
+                    (if (zerop exponent)
+                        (scale-float (coerce fraction 'double-float) -1074)
+                        (scale-float (coerce (logior fraction (ash 1 52)) 'double-float)
+                                     (- exponent 1075)))))
+                 ((zerop fraction) (sml-real-infinity nil))
+                 (t (portable-float-nan)))))
+    (if (logbitp 63 bits) (float-sign -1d0 magnitude) magnitude)))
+
 (defun sml-real-from-digits (tuple)
   "The double nearest to 0.D1...DN * 10^E, for the list of digits D1 ... DN
 and the integer E in TUPLE; an infinity beyond the doubles."
@@ -2722,11 +2913,11 @@ C's except that a 1 or ~1 to an infinite power is a NaN."
 
 (defun sml-command-line-name (unit)
   (declare (ignore unit))
-  (or (uiop:argv0) "cl-sml"))
+  (sml-encode-string (or (uiop:argv0) "cl-sml")))
 
 (defun sml-command-line-arguments (unit)
   (declare (ignore unit))
-  (portable-command-line-arguments))
+  (mapcar #'sml-encode-string (portable-command-line-arguments)))
 
 (defun sml-os-file-sys-is-dir (path)
   "OS.FileSys.isDir raises SysErr when there is nothing at PATH."
@@ -2735,6 +2926,22 @@ C's except that a 1 or ~1 to an infinite power is a NaN."
           ((sml-path-exists-p path) nil)
           (t (sml-raise-sys-err
               (format nil "~A: no such file or directory" path))))))
+
+(defun sml-os-file-sys-read-link (path)
+  (unless (sml-os-file-sys-is-link path)
+    (sml-raise-sys-err (format nil "~A: not a symbolic link" path)))
+  (sml-encode-string (portable-read-link (sml-host-name path))))
+
+(defun sml-os-file-sys-set-time (arguments)
+  "Set the times of a file to a Time.time in nanoseconds, or to now."
+  (let* ((path (sml-tuple-first arguments))
+         (time (sml-tuple-second arguments))
+         (seconds (and (consp time) (floor (cdr time) 1000000000))))
+    (unless (sml-path-exists-p path)
+      (sml-raise-sys-err (format nil "~A: no such file" path)))
+    (unless (portable-set-file-time (sml-host-name path) seconds)
+      (sml-raise-sys-err (format nil "~A: cannot set the times" path)))
+    (sml-unit)))
 
 (defun sml-os-file-sys-is-link (path)
   "Is PATH a symbolic link?  Its truename then differs from that of its
@@ -2758,10 +2965,10 @@ directory joined with its name."
     (let ((dir (sml-directory-pathname path)))
       (unless (uiop:directory-exists-p dir)
         (sml-raise-sys-err (format nil "~A: no such directory" path)))
-      (append (mapcar (lambda (p) (car (last (pathname-directory p))))
+      (append (mapcar (lambda (p) (sml-encode-string (car (last (pathname-directory p)))))
                       (uiop:subdirectories dir))
               (mapcar (lambda (p)
-                        (let ((string (uiop:native-namestring p)))
+                        (let ((string (sml-encode-string (uiop:native-namestring p))))
                           (subseq string (1+ (position #\/ string :from-end t)))))
                       (uiop:directory-files dir))))))
 
@@ -2789,14 +2996,36 @@ directory joined with its name."
   (finish-output)
   (uiop:quit (if (integerp status) status 0)))
 
+(defvar *sml-exit-actions* nil
+  "The functions given to OS.Process.atExit, the last first.")
+
+(defun sml-run-exit-actions ()
+  "Run what OS.Process.atExit was given, the last first.  What an action
+raises is lost, and what it gives to atExit is run too."
+  (loop while *sml-exit-actions*
+        do (let ((action (pop *sml-exit-actions*)))
+             (handler-case (funcall action (sml-unit))
+               (error () nil)))))
+
+(defun sml-os-process-exit (status)
+  (sml-run-exit-actions)
+  (sml-os-process-terminate status))
+
+(defun sml-os-process-sleep (time)
+  "Sleep for TIME, a Time.time in nanoseconds."
+  (when (plusp time)
+    (finish-output)
+    (sleep (/ time 1000000000)))
+  (sml-unit))
+
 (defun sml-os-process-get-env (name)
-  (let ((value (uiop:getenv name)))
-    (if value (sml-some-value value) (sml-none-value))))
+  (let ((value (uiop:getenv (sml-decode-string name))))
+    (if value (sml-some-value (sml-encode-string value)) (sml-none-value))))
 
 (defun sml-os-process-system (command)
   "Run COMMAND with the shell; its exit status (0 is success)."
   (finish-output)
-  (nth-value 2 (uiop:run-program command :force-shell t :ignore-error-status t
+  (nth-value 2 (uiop:run-program (sml-decode-string command) :force-shell t :ignore-error-status t
                                          :output :interactive
                                          :error-output :interactive)))
 
@@ -2824,10 +3053,10 @@ arithmetic (see SML-ARITHMETIC), so they reduce them modulo 2^BITS first."
         (,(name "toInt") . ,(lambda (x) (sml-check-int (w x))))
         (,(name "toIntX") . ,(lambda (x) (sml-check-int (sml-word-to-int-x bits (w x)))))
         (,(name "fromInt") . ,(lambda (x) (w x)))
-        ;; LargeWord is Word.
-        (,(name "toLarge") . ,(lambda (x) (ldb (byte +sml-word-size+ 0) (w x))))
+        ;; LargeWord is Word64.
+        (,(name "toLarge") . ,(lambda (x) (w x)))
         (,(name "toLargeX") . ,(lambda (x)
-                                 (sml-word-from-int +sml-word-size+
+                                 (sml-word-from-int 64
                                                     (sml-word-to-int-x bits (w x)))))
         (,(name "fromLarge") . ,(lambda (x) (w x)))
         ;; LargeInt is IntInf.
@@ -2842,6 +3071,12 @@ arithmetic (see SML-ARITHMETIC), so they reduce them modulo 2^BITS first."
         (,(name ">>") . ,(shift (lambda (word count) (sml-word-shift bits word (- count)))))
         (,(name "~>>") . ,(shift (lambda (word count)
                                    (sml-word-arithmetic-shift-right bits word count))))
+        ,@(loop for (operator . function) in `(("<" . ,#'<) ("<=" . ,#'<=) (">" . ,#'>) (">=" . ,#'>=))
+                collect (let ((function function))
+                          (cons (name operator)
+                                (lambda (tuple)
+                                  (funcall function (w (sml-tuple-first tuple))
+                                           (w (sml-tuple-second tuple)))))))
         (,(name "+") . ,(binary #'+))
         (,(name "-") . ,(binary #'-))
         (,(name "*") . ,(binary #'*))
@@ -2960,6 +3195,11 @@ name, for `use{b = NAME}'.")
       (cdr (assoc name *sml-stream-io-primitives* :test #'string=))
       (cdr (assoc name
                   `(("General.exnName" . ,#'sml-exn-name-primitive)
+                    ;; Not in the Basis: are two values the same object?
+                    ;; False says nothing about their being equal.
+                    ("General.pointerEq" . ,(lambda (pair)
+                                              (eq (sml-tuple-first pair)
+                                                  (sml-tuple-second pair))))
                     ("String.maxSize" . ,(sml-constant-primitive (1- array-dimension-limit)))
                     ("String.size" . ,#'sml-size)
                     ("String.sub" . ,(lambda (tuple)
@@ -3112,6 +3352,8 @@ name, for `use{b = NAME}'.")
                     ("Real.radix" . ,(sml-constant-primitive 2))
                     ("Real.toString" . ,#'sml-real-to-string)
                     ("Real.toDigits" . ,#'sml-real-to-digits)
+                    ("Real.toBits" . ,#'sml-real-to-bits)
+                    ("Real.fromBits" . ,#'sml-real-from-bits)
                     ("Real.fromDigits" . ,#'sml-real-from-digits)
                     ("IEEEReal.setRoundingMode"
                      . ,(lambda (mode)
@@ -3134,10 +3376,17 @@ name, for `use{b = NAME}'.")
                     ("OS.FileSys.isDir" . ,#'sml-os-file-sys-is-dir)
                     ("OS.FileSys.listDir" . ,#'sml-os-file-sys-list-dir)
                     ("OS.FileSys.isLink" . ,#'sml-os-file-sys-is-link)
-                    ("OS.FileSys.setTime" . ,(lambda (arguments)
-                                              (sml-raise-sys-err
-                                               (format nil "~A: setTime is not supported"
-                                                       (sml-tuple-first arguments)))))
+                    ("OS.FileSys.setTime" . ,#'sml-os-file-sys-set-time)
+                    ("OS.FileSys.access" . ,(lambda (arguments)
+                                              (portable-file-access-p
+                                               (sml-host-name (sml-tuple-first arguments))
+                                               (char (sml-tuple-second arguments) 0))))
+                    ("OS.FileSys.readLink" . ,#'sml-os-file-sys-read-link)
+                    ("OS.Process.exit" . ,#'sml-os-process-exit)
+                    ("OS.Process.atExit" . ,(lambda (action)
+                                              (push action *sml-exit-actions*)
+                                              (sml-unit)))
+                    ("OS.Process.sleep" . ,#'sml-os-process-sleep)
                     ("OS.FileSys.mkDir" . ,#'sml-os-file-sys-mk-dir)
                     ("OS.FileSys.rmDir" . ,#'sml-os-file-sys-rm-dir)
                     ("OS.Process.terminate" . ,#'sml-os-process-terminate)
@@ -3157,13 +3406,13 @@ name, for `use{b = NAME}'.")
                                                 (delete-file (sml-native-pathname path)))
                                               (sml-unit)))
                     ("OS.FileSys.rename" . ,(lambda (record)
-                                              (with-sml-sys-err
-                                                (uiop:rename-file-overwriting-target
-                                                 (sml-native-pathname
-                                                  (sml-record-select record "old"))
-                                                 (sml-native-pathname
-                                                  (sml-record-select record "new"))))
-                                              (sml-unit)))
+                                              (let ((old (sml-record-select record "old"))
+                                                    (new (sml-record-select record "new")))
+                                                (unless (portable-rename-file (sml-host-name old)
+                                                                              (sml-host-name new))
+                                                  (sml-raise-sys-err
+                                                   (format nil "cannot rename ~A to ~A" old new)))
+                                                (sml-unit))))
                     ("OS.FileSys.exists" . ,#'sml-path-exists-p)
                     ("OS.FileSys.tmpName" . ,#'sml-os-file-sys-tmp-name)
                     ("Time.now" . ,#'sml-time-now)

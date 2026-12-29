@@ -607,21 +607,12 @@ the checker gave PAT no type of its own)."
 
 (defun ir-lower-let (ast local-exceptions lexical-env type)
   "Like COMPILE-LOCAL-DECLS."
-  (let* ((decs (second ast))
-         (body-asts (third ast))
-         (module-bindings (declarations-local-module-member-bindings decs))
-         (structure-prefixes (module-local-structure-prefixes
-                              decs (or *sml-module-prefix* ""))))
-    (let ((*sml-local-structure-members* (append module-bindings
-                                                 *sml-local-structure-members*))
-          (*sml-local-structure-prefixes* (append structure-prefixes
-                                                  *sml-local-structure-prefixes*)))
-      (ir-lower-declarations
-       decs local-exceptions lexical-env
-       (lambda (local-exceptions lexical-env)
-         (let ((items (mapcar (lambda (e) (ir-lower e local-exceptions lexical-env))
-                              body-asts)))
-           (if (rest items) (ir :seq type items) (first items))))))))
+  (ir-lower-declarations
+   (second ast) local-exceptions lexical-env
+   (lambda (local-exceptions lexical-env)
+     (let ((items (mapcar (lambda (e) (ir-lower e local-exceptions lexical-env))
+                          (third ast))))
+       (if (rest items) (ir :seq type items) (first items))))))
 
 (defun ir-lower-declarations (decs local-exceptions lexical-env body-function)
   "The local declarations DECS around the term BODY-FUNCTION returns, given
@@ -648,9 +639,10 @@ COMPILE-LOCAL-DECLS-INTO-BODY)."
                  (*sml-local-constructor-arities*
                    (append (local-datatype-constructor-arities dec)
                            *sml-local-constructor-arities*)))
-             (ir-lower-declarations (rest decs) extended-exceptions
-                                    (append dec-bindings lexical-env)
-                                    body-function)))))))
+             (with-structure-scope ((declaration-structure-scope dec))
+               (ir-lower-declarations (rest decs) extended-exceptions
+                                      (append dec-bindings lexical-env)
+                                      body-function))))))))
 
 (defun ir-lower-val-binding (pat value bindings local-exceptions lexical-env body)
   "PAT bound to the term VALUE around the term BODY (like
@@ -771,41 +763,26 @@ returns, as COMPILE-LOCAL-DECL compiles it."
              (list :module form (gethash dec *ir-nested-structures*))
              body)))
       (:local
-       (let* ((outer (list *sml-binding-symbol-env* *sml-constructor-symbol-env*
-                           *sml-local-constructor-arities* *sml-local-structure-members*
-                           *sml-local-structure-prefixes*))
-              (local-decs (second dec))
-              (body-decs (third dec))
-              (module-bindings (declarations-local-module-member-bindings local-decs))
-              (structure-prefixes (module-local-structure-prefixes
-                                   local-decs (or *sml-module-prefix* "")))
-              (open-symbol-bindings (declarations-local-open-symbol-bindings local-decs))
-              (open-constructor-bindings
-                (declarations-local-open-constructor-bindings local-decs)))
-         (let ((*sml-local-structure-members* (append module-bindings
-                                                      *sml-local-structure-members*))
-               (*sml-local-structure-prefixes* (append structure-prefixes
-                                                       *sml-local-structure-prefixes*)))
-           (ir-lower-declarations
-            local-decs local-exceptions lexical-env
-            (lambda (inner-exceptions inner-env)
-              (let ((*sml-binding-symbol-env*
-                      (append open-symbol-bindings *sml-binding-symbol-env*))
-                    (*sml-constructor-symbol-env*
-                      (append open-constructor-bindings *sml-constructor-symbol-env*)))
-                (ir-lower-declarations
-                 body-decs inner-exceptions inner-env
-                 (lambda (local-exceptions lexical-env)
-                   (declare (ignore local-exceptions lexical-env))
-                   ;; What follows `local ... in ... end' is lowered in
-                   ;; the environment around it.
-                   (destructuring-bind (*sml-binding-symbol-env*
-                                        *sml-constructor-symbol-env*
-                                        *sml-local-constructor-arities*
-                                        *sml-local-structure-members*
-                                        *sml-local-structure-prefixes*)
-                       outer
-                     (funcall body-thunk)))))))))))))
+       (let ((outer (list *sml-binding-symbol-env* *sml-constructor-symbol-env*
+                          *sml-local-constructor-arities* *sml-local-structure-members*
+                          *sml-local-structure-prefixes* *functor-scope-structures*)))
+         (ir-lower-declarations
+          (second dec) local-exceptions lexical-env
+          (lambda (local-exceptions lexical-env)
+            (ir-lower-declarations
+             (third dec) local-exceptions lexical-env
+             (lambda (local-exceptions lexical-env)
+               (declare (ignore local-exceptions lexical-env))
+               ;; What follows `local ... in ... end' is lowered in the
+               ;; environment around it.
+               (destructuring-bind (*sml-binding-symbol-env*
+                                    *sml-constructor-symbol-env*
+                                    *sml-local-constructor-arities*
+                                    *sml-local-structure-members*
+                                    *sml-local-structure-prefixes*
+                                    *functor-scope-structures*)
+                   outer
+                 (funcall body-thunk)))))))))))
 
 (defun ir-lower-local-fun (fun-dec local-exceptions lexical-env)
   "The term of the function a `fun' of a `let' or `local' declares: like a
@@ -2308,7 +2285,8 @@ whole body when it does real arithmetic (see SML-IEEE)."
     ("Real.round" . 1)
     ("String.<" . 2) ("String.<=" . 2) ("String.>" . 2) ("String.>=" . 2)
     ("Char.<" . 2) ("Char.<=" . 2) ("Char.>" . 2) ("Char.>=" . 2)
-    ("Int.<" . 2) ("Int.<=" . 2) ("Int.>" . 2) ("Int.>=" . 2))
+    ("Int.<" . 2) ("Int.<=" . 2) ("Int.>" . 2) ("Int.>=" . 2)
+    ("General.pointerEq" . 2))
   "Primitives besides the word structures' (IR-WORD-OPERATION-ARITY):
 name -> number of arguments (N > 1 means an N-tuple).")
 
@@ -2334,7 +2312,7 @@ name -> number of arguments (N > 1 means an N-tuple).")
                        "Char.<" "Char.<=" "Char.>" "Char.>="
                        "Int.<" "Int.<=" "Int.>" "Int.>="
                        "Math.sqrt" "Math.sin" "Math.cos" "Math.tan" "Math.atan" "Math.exp"
-                       "Real.fromInt")
+                       "Real.fromInt" "General.pointerEq")
                 :test #'string=))))
 
 (defvar *ir-primitive-node* nil
@@ -2394,6 +2372,7 @@ not a real array (SML-ARRAY-SUB)."
              (compile-overloaded-operation (subseq name (1+ dot))
                                            (string-downcase (subseq name 0 dot))
                                            args)))
+          ((string= name "General.pointerEq") `(eq ,@args))
           ((string= name "Vector.sub") `(sml-vector-sub ,@args))
           ((string= name "Vector.length") `(length (the simple-vector ,@args)))
           ((string= name "Array.sub")

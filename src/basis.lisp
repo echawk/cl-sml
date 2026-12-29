@@ -51,8 +51,7 @@
 (defun sml-basis-source-files (&optional (directory (sml-basis-directory)))
   "The files that DIRECTORY's all.sml `use's, in order."
   (let ((text (strip-sml-comments
-               (uiop:read-file-string (merge-pathnames "all.sml" directory)
-                                      :external-format *sml-external-format*)))
+               (read-sml-source-file (merge-pathnames "all.sml" directory))))
         (files nil))
     (loop with start = 0
           for use = (search "use \"" text :start2 start)
@@ -137,7 +136,7 @@ starts from the Definition's initial basis, by what FILE binds."
                        (cl-sml.types::*warnings* nil))
                    (cl-sml.types::elaborate-program
                     env
-                    (uiop:read-file-string file :external-format *sml-external-format*)
+                    (read-sml-source-file file)
                     :filename (namestring file)
                     :scopes (or (sml-package-parse-scopes package)
                                 (list *sml-builtin-scope*))))))

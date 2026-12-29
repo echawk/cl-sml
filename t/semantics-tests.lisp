@@ -1146,7 +1146,7 @@ val _ = line [check inf, check nan, check 1.0]"))))
 
 (test closed-and-failing-streams
   (is (string= (lines "TextIO.output true TextIO.output1 ok ok" "one [] NONE true NONE"
-                      "TextIO.openIn TextIO.openOut TextIO.inputAll Size"
+                      "TextIO.openIn TextIO.openOut ok Size"
                       "BinIO.output1 255 0 true")
                (run-sml "fun io f = (f (); \"ok\") handle IO.Io {function, ...} => function | Size => \"Size\"
 fun line l = print (String.concatWith \" \" l ^ \"\\n\")
@@ -1181,7 +1181,7 @@ val _ = line [io (fn () => BinIO.output1 (b, 0w1)), Int.toString byte,
 val _ = OS.FileSys.remove f"))))
 
 (test file-system-errors-and-names
-  (is (string= (lines "SysErr SysErr SysErr SysErr SysErr SysErr SysErr SysErr"
+  (is (string= (lines "SysErr SysErr SysErr SysErr SysErr SysErr ok SysErr"
                       "a[1].txt,b*,c.d,sub[1]" "true sub[1] false false")
                (run-sml "fun t f = (f (); \"ok\") handle OS.SysErr _ => \"SysErr\"
 fun line l = print (String.concatWith \" \" l ^ \"\\n\")
@@ -1528,3 +1528,275 @@ fun gen P caller =
   in vary end;
 val variant = gen (fn s => size s > 0) \"variant\";
 val _ = print (valOf (variant [SOME \"x\"] (SOME \"x\")) ^ \"\\n\");"))))
+
+;;; Found by loading HOL4 (t/hol/)
+
+(test large-words-have-64-bits
+  (is (string= (lines "FFFFFFFFFFFFFFFF"
+                      "FFFFFFFFFFFFFFFE"
+                      "FFFFFFFFFFFFFFFF"
+                      "3FFFFFFFFFFFFFFF"
+                      "FF"
+                      "3FFFFFFFFFFFFFFF"
+                      "64"
+                      "C8"
+                      "5"
+                      "1F")
+               (run-sml
+   "val _ = List.app (fn s => print (s ^ \"\\n\")) [Word64.toString (Word64.toLarge 0wxFFFFFFFFFFFFFFFF), LargeWord.toString (Word8.toLargeX 0wxFE), LargeWord.toString (Word.toLargeX (Word.~ 0w1)), LargeWord.toString (Word.toLarge (Word.~ 0w1)), Word8.toString (Word8.fromLarge 0wx1FF), Word.toString (Word.fromLarge (LargeWord.~ 0w1)), Int.toString LargeWord.wordSize, Word8.toString 0w200, Word32.toString (Word32.fromLargeWord (Word64.fromLargeInt (IntInf.pow (2, 63) + 5))), valOf (Option.map Word8.toString (Word8.fromString \"1f\"))];"))))
+
+(test packed-words-and-reals
+  (is (string= (lines "1020304 8070605 FFFFFFFFF0000001 FFFFFFFFFFFFF000 807060504030201"
+                      "Subscript"
+                      "0 0 0 0 EF BE AD DE"
+                      "true true true true true true true true true true true"
+                      "3FB999999999999A"
+                      "true")
+               (run-sml
+   "fun p s = print (s ^ \"\\n\");
+val v = Word8Vector.fromList (map Word8.fromInt [1,2,3,4,5,6,7,8,0xF0,0,0,1]);
+val _ = p (String.concatWith \" \" [LargeWord.toString (PackWord32Big.subVec (v, 0)), LargeWord.toString (PackWord32Little.subVec (v, 1)), LargeWord.toString (PackWord32Big.subVecX (v, 2)), LargeWord.toString (PackWord16Big.subVecX (v, 4)), LargeWord.toString (PackWord64Little.subVec (v, 0))]);
+val _ = p ((PackWord64Big.subVec (v, 1); \"?\") handle Subscript => \"Subscript\");
+val a = Word8Array.array (8, 0w0);
+val _ = PackWord32Little.update (a, 1, 0wxDEADBEEF);
+val _ = p (String.concatWith \" \" (map Word8.toString (Word8Array.foldr op:: [] a)));
+val xs = [0.0, ~0.0, 1.0, ~2.5, Real.minPos, Real.maxFinite, Real.minNormalPos, 1E~310, Real.posInf, Real.negInf, 0.1];
+val _ = p (String.concatWith \" \" (map (fn x => Bool.toString (let val y = PackRealBig.fromBytes (PackRealBig.toBytes x) val z = PackRealLittle.fromBytes (PackRealLittle.toBytes x) in Real.== (x, y) andalso Real.== (x, z) andalso Real.signBit x = Real.signBit y end)) xs));
+val _ = p (String.concat (map (StringCvt.padLeft #\"0\" 2 o Word8.toString) (Word8Vector.foldr op:: [] (PackRealBig.toBytes 0.1))));
+val _ = p (Bool.toString (Real.isNan (PackRealBig.fromBytes (PackRealBig.toBytes (0.0/0.0)))));"))))
+
+(test fields-of-an-unresolved-flexible-record-are-polymorphic
+  ;; HOL's src/portableML/HOLPP.sml.  The rest of the record stays the same type.
+  (is (string= (lines "1,1,x,x")
+               (run-sml
+   "fun outer () = let
+  fun gather acc (f as {elem, close, ...}) = if close () then rev acc else sep2 (elem () :: acc) f
+  and sep2 acc (f as {sep, close, ...}) = if close () then rev acc else (sep (); gather acc f)
+  val n = ref 3
+  fun close () = (n := !n - 1; !n < 0)
+  fun attrs f : 'a list = gather [] {elem = f, sep = fn () => (), close = close}
+  val a = gather [] {elem = fn () => 1, sep = fn () => (), close = close}
+  val _ = n := 3
+  val b = attrs (fn () => \"x\")
+in (a, b) end;
+val (a, b) = outer ();
+val _ = print (String.concatWith \",\" (map Int.toString a @ b) ^ \"\\n\");"))))
+
+(test infix-constructor-as-an-argument
+  ;; As the value of a structure's last binding (HOL's src/portableML).
+  (is (string= (lines "2"
+                      "3")
+               (run-sml
+   "structure H = struct open List val a = foldr op:: [] [1, 2] end;
+val _ = print (Int.toString (length H.a) ^ \"\\n\");
+val c = op:: val _ = print (Int.toString (hd (c (3, []))) ^ \"\\n\");"))))
+
+(test open-brings-substructures-into-scope
+  ;; `open P open U', where U is a structure of P (HOL: `open Parse open Unicode').
+  (is (string= (lines "10"
+                      "10 7 100 8 1 7 1 200 10 100 50"
+                      "100"
+                      "56")
+               (run-sml
+   "structure P :> sig structure U : sig val v : int structure C : sig val i : int end end val w : int end = struct structure U = struct val v = 1 structure C = struct val i = 7 end end val w = 2 end;
+structure Q = struct structure U = struct val v = 100 val ++ = 5 end end;" 
+   "open P; open U; val f = v; val g = C.i;
+val _ = print (Int.toString (f + g + w) ^ \"\\n\");" 
+   "fun p s = print (s ^ \"\\n\");
+val a = let open P open U in v + C.i + w end;
+val b = let open P open U open C in i end;
+val c = let open P Q open U in v end;
+structure S = struct open P open U val x = v + C.i structure T = struct open C val y = i end end;
+structure S2 = struct local open P in open U end val z = v end;
+functor F (X : sig structure U : sig val v : int end end) = struct open X open U val k = v * 2 end;
+structure FQ = F (Q);
+functor G (X : sig end) = struct open P open U val k = v * 3 + C.i end;
+structure GG = G (struct end);
+val d = let structure A = P structure A = Q in A.U.v end;
+val e = let open P structure U = struct val v = 50 end open U in v end;
+val _ = p (String.concatWith \" \" (map Int.toString [a, b, c, S.x, S.v, S.T.y, S2.z, FQ.k, GG.k, d, e]));
+open P Q; open U; val h = v;
+val _ = p (Int.toString h);" 
+   "structure K = struct open P open U fun k x = x end;
+structure L = struct local open K in open C val m = v + i end end;
+open K; val r = v + 40 + L.m + L.i; val _ = print (Int.toString r ^ \"\\n\");"))))
+
+(test open-replaces-a-structure-of-the-same-name
+  ;; HOL's Overlay.sml: `open Kernel' replaces Thm by one with fewer members.
+  (is (string= (lines "a16b9")
+               (run-sml
+   "structure A = struct structure D = struct val hash = 99 val deep = 8 end val hash = 5 val y = 6 end;
+structure Kern = struct structure A = struct structure D = struct val deep = 9 end val y = 7 end end;
+open Kern;" 
+   "fun f hash = let open A open D in hash ^ Int.toString (y + deep) end;
+fun g hash = let open A.D in hash ^ Int.toString deep end;
+val _ = print (f \"a\" ^ g \"b\" ^ \"\\n\");"))))
+
+(test local-structures-do-not-replace-outer-ones
+  ;; HOL's theory scripts: `local structure Parse = struct open Parse ... end in
+  ;; ... end'.
+  (is (string= (lines "innerinner outer outeru outer"
+                      "inner2outer"
+                      "outeru")
+               (run-sml
+   "structure P = struct val t = \"outer\" val u = \"u\" datatype d = D end;" 
+   "local structure P = struct open P val t = \"inner\" end val T = P.t in val a = P.t ^ T end;
+val b = P.t;
+val c = P.t ^ P.u;
+fun f () = P.t;
+val _ = print (a ^ \" \" ^ b ^ \" \" ^ c ^ \" \" ^ f () ^ \"\\n\");
+structure S = struct local structure P = struct open P val t = \"inner2\" end in val x = P.t end val y = P.t end;
+val _ = print (S.x ^ S.y ^ \"\\n\");" 
+   "val _ = print (P.t ^ P.u ^ \"\\n\");"))))
+
+(test scopes-of-local-and-let-declarations
+  (is (string= (lines "B.x A.y B.U.u"
+                      "L.x"
+                      "in A.x A.y A.U.u"
+                      "A.x"
+                      "22"
+                      "5"
+                      "1211"
+                      "11"
+                      "56"
+                      "87A.x"
+                      "2"
+                      "A.x!A.x!?arg!arg!?"
+                      "7"
+                      "330"
+                      "A.U.u'A.x"
+                      "Outer.A.xA.yOuter.A.xA.U.uA.x"
+                      "2"
+                      "s"
+                      "s25"
+                      "u'k"
+                      "x?x")
+               (run-sml
+   "fun p s = print (s ^ \"\\n\");
+structure A = struct val x = \"A.x\" val y = \"A.y\" structure U = struct val u = \"A.U.u\" end end;
+structure B = struct val x = \"B.x\" structure U = struct val u = \"B.U.u\" end end;
+val _ = p (let open A open B in x ^ \" \" ^ y ^ \" \" ^ U.u end);
+val _ = p (let structure L = struct val x = \"L.x\" end open L in x end);
+val _ = p (let structure A = struct open A val x = \"in \" ^ x end in A.x ^ \" \" ^ A.y ^ \" \" ^ A.U.u end);
+val _ = p (A.x);
+local val x = 1 in val x = x + 1 val y = x fun f () = x end;
+val _ = p (Int.toString y ^ Int.toString (f ()));
+local val a = 1 in val a = 2 local val b = 3 in val c = a + b end end;
+val _ = p (Int.toString c);
+structure M = struct structure X = struct val a = 1 end structure S = X structure X = struct val a = 2 end val b = S.a val c = X.a structure Z = S end;
+val _ = p (Int.toString (M.b * 100 + M.c * 10 + M.Z.a) ^ Int.toString M.S.a);
+structure X = struct val a = 1 end structure S = X structure X = struct val a = 2 end val b = S.a;
+val _ = p (Int.toString (b * 10 + S.a));
+val _ = p (Int.toString let structure X = struct val a = 5 end structure S = X structure X = struct val a = 6 end in S.a * 10 + X.a end);
+local local structure A = struct val z = 7 end in structure C = struct val z = A.z + 1 structure D = A end end in structure E = C val w = C.D.z end;
+val _ = p (Int.toString (E.z * 10 + w) ^ A.x);
+local structure C = struct val v = 1 end in structure G = struct val g = C.v end end open G val gg = g + G.g;
+val _ = p (Int.toString gg);
+functor F (T : sig val x : string end) = struct local structure A = struct open T val k = x ^ \"!\" end in val r = A.k val s = let structure A = struct val k = A.k ^ \"?\" end in A.k end end end;
+structure R = F (A); structure R2 = let structure A = struct val x = \"arg\" end in F (A) end;
+val _ = p (R.r ^ R.s ^ R2.r ^ R2.s);
+local structure A : sig datatype t = P of int | Q val h : t -> int end = struct datatype t = P of int | Q fun h (P n) = n | h Q = 0 end open A in val pq = h (P 3) + h Q + (case P 4 of P n => n | Q => 0) end;
+val _ = p (Int.toString pq);
+fun mk n = let structure S = struct val k = n fun g () = k end structure T = S open T in fn () => S.k + T.k + g () end;
+val m1 = mk 1 val m2 = mk 10; val _ = p (Int.toString (m1 () * 100 + m2 ()));
+local open A structure U = struct open U val u = u ^ \"'\" end in val uu = U.u ^ x end; val _ = p uu;
+structure Outer = struct structure A = struct open A val x = \"Outer.A.x\" end val t = A.x ^ A.y local open A in val q = x end end;
+val _ = p (Outer.t ^ Outer.q ^ Outer.A.U.u ^ A.x);
+exception Ex; local exception Ex structure A = struct exception Ex end in fun r () = raise A.Ex val h = (r (); 0) handle Ex => 1 | A.Ex => 2 end; val _ = p (Int.toString h);" 
+   "structure A = struct structure U = struct datatype t = K of int | J end end;
+val _ = p (let open A structure U = struct datatype t = K of string end in case U.K \"s\" of U.K s => s end);
+local open A structure U = struct datatype t = K of string end in val a = case U.K \"s2\" of U.K s => s end;
+val _ = p (a ^ Int.toString (let open A in case U.K 5 of U.K n => n | U.J => 0 end));
+local open A structure U = struct open U val u = \"u'\" end in val uu = U.u ^ (case U.K 1 of U.K n => \"k\" | _ => \"\") end; val _ = p uu;
+functor F (T : sig val x : string end) = struct structure A = struct val k = T.x end val s = let structure A = struct val k = A.k ^ \"?\" end in A.k end val z = A.k end;
+structure R = F (struct val x = \"x\" end); val _ = p (R.s ^ R.z);"))))
+
+(test scopes-in-functor-bodies-and-of-local-bindings
+  (is (string= (lines "vuxx"
+                      "xvxuv'xv"
+                      "xv xu xv"
+                      "oldnewnew"
+                      "410"
+                      "3 2 4 3"
+                      "10"
+                      "3")
+               (run-sml
+   "fun p s = print (s ^ \"\\n\");
+functor Fc (T : sig val x : string structure U : sig val u : string end end) = struct
+ structure A = struct val k = T.x structure V = struct val v = \"v\" end end
+ val c = let open A T in V.v ^ U.u ^ k ^ x end
+end;
+structure R = Fc (struct val x = \"x\" structure U = struct val u = \"u\" end end); val _ = p R.c;
+functor Fd (T : sig val x : string structure U : sig val u : string end end) = struct
+ structure A = struct val k = T.x structure V = struct val v = \"v\" end end
+ val a = let structure S = A in S.k ^ S.V.v end
+ val b = let structure S = T in S.x ^ S.U.u end
+ val d = let open A structure V = struct open V val v = v ^ \"'\" end in V.v end
+ local structure S = A in val f = S.k ^ S.V.v end
+end;
+structure R = Fd (struct val x = \"x\" structure U = struct val u = \"u\" end end); val _ = p (R.a ^ R.b ^ R.d ^ R.f);" 
+   "functor F (T : sig val x : string structure U : sig val u : string end end) = struct
+ structure A = struct val k = T.x structure V = struct val v = \"v\" end end
+ val a = let structure S = A in S.k ^ S.V.v end
+ val b = let structure S = T in S.x ^ S.U.u end
+ local structure S = A in val f = S.k ^ S.V.v end
+end;
+structure R = F (struct val x = \"x\" structure U = struct val u = \"u\" end end);
+val _ = p (String.concatWith \" \" [R.a, R.b, R.f]);
+local fun f 0 = \"old\" | f n = f (n - 1) in val g = f 3 fun f 0 = \"new\" | f n = f (n - 1) val h = f 3 end;
+val _ = p (g ^ h ^ f 1);
+local datatype t = A | B of int val n = 1 in datatype t = A of int | B val z = (case A 3 of A k => k | B => 0) + n val n = 10 val w = n end;
+val _ = p (Int.toString (z * 100 + w));
+local val (a, b) = (1, 2) in val (b, c) = (a + b, b) fun f a = a + b val rec q = fn 0 => b | n => q (n - 1) end;
+val _ = p (String.concatWith \" \" (map Int.toString [b, c, f 1, q 2]));
+local val y = 1 structure Y = struct val y = 5 end in open Y val r = y end; val _ = p (Int.toString (r + y));
+local val y = 1 in structure Z = struct val y = y + 1 val z = y end val yy = y + Z.z end; val _ = p (Int.toString yy);"))))
+
+(test fun-may-reuse-a-constructor-s-name
+  ;; The derived form is `val rec TM = ...', which would raise Bind; every other
+  ;; system makes TM a variable (HOL's Parse.sml: "remove constructor status").
+  (is (string= (lines "re11c"
+                      "3r")
+               (run-sml
+   "datatype t = TM | TOK of string | RE of t;
+val g = TM;
+structure P = struct
+fun TM x = x; fun TOK x = x;
+val TM = RE g
+val TOK = fn s => RE (TOK s) handle _ => g
+val z = case TM of RE _ => \"re\" | _ => \"no\"
+fun f TM = 1
+end;
+val _ = print (P.z ^ Int.toString (P.f (TOK \"a\")) ^ Int.toString (P.f 3) ^ (case TM of TM => \"c\" | _ => \"v\") ^ \"\\n\");
+local fun RE x = x + 1 in val y = RE 2 end;
+val _ = print (Int.toString y ^ (case RE TM of RE _ => \"r\" | _ => \"s\") ^ \"\\n\");"))))
+
+(test system-errors-permissions-times-and-links
+  (is (string= (lines "noent:No such file or directory"
+                      "1000000007"
+                      "true true false false"
+                      "truetruetrue"
+                      "SysErr"
+                      "true"
+                      "true"
+                      "cannot rename nope to s2/x")
+               (run-sml
+   "fun p s = print (s ^ \"\\n\");
+val _ = p (case OS.syserror \"noent\" of SOME e => OS.errorName e ^ \":\" ^ OS.errorMsg e | NONE => \"?\");
+val f = OS.FileSys.tmpName (); val s = TextIO.openOut f; val _ = TextIO.closeOut s;
+val _ = OS.FileSys.setTime (f, SOME (Time.fromSeconds 1000000007));
+val _ = p (Time.fmt 0 (OS.FileSys.modTime f));
+val _ = OS.Process.system (\"chmod 400 \" ^ f ^ \"; rm -f \" ^ f ^ \".ln; ln -s \" ^ f ^ \" \" ^ f ^ \".ln\");
+val _ = p (String.concatWith \" \" (map (Bool.toString o (fn m => OS.FileSys.access (f, m))) [[], [OS.FileSys.A_READ], [OS.FileSys.A_EXEC], [OS.FileSys.A_READ, OS.FileSys.A_EXEC]]));
+val _ = p (Bool.toString (OS.FileSys.readLink (f ^ \".ln\") = f) ^ Bool.toString (OS.FileSys.fileId f = OS.FileSys.fileId (f ^ \".ln\")) ^ Bool.toString (OS.FileSys.compare (OS.FileSys.fileId f, OS.FileSys.fileId \"/\") = GREATER));
+val _ = (OS.FileSys.readLink f; ()) handle OS.SysErr (_, NONE) => p \"SysErr\";
+val t = Time.now (); val _ = OS.Process.sleep (Time.fromMilliseconds 50); val _ = p (Bool.toString (Time.toMilliseconds (Time.- (Time.now (), t)) >= 50));
+val _ = OS.FileSys.remove f;" 
+   "val d = OS.FileSys.tmpName (); val _ = OS.FileSys.remove d handle _ => ();
+val _ = OS.FileSys.mkDir d; val back = OS.FileSys.getDir (); val _ = OS.FileSys.chDir d; val _ = OS.FileSys.mkDir \"sub\";
+val s = TextIO.openOut \"sub/a.txt\"; val _ = TextIO.closeOut s;
+val _ = OS.FileSys.rename {old = \"sub/a.txt\", new = \"./sub/b\"};
+val _ = OS.FileSys.rename {old = \"sub\", new = \"s2\"};
+val _ = print (Bool.toString (OS.FileSys.access (\"s2/b\", [])) ^ \"\\n\");
+val _ = OS.FileSys.rename {old = \"nope\", new = \"s2/x\"} handle OS.SysErr (m, _) => print (m ^ \"\\n\");
+val _ = (OS.FileSys.remove \"s2/b\"; OS.FileSys.rmDir \"s2\"; OS.FileSys.chDir back; OS.FileSys.rmDir d);"))))

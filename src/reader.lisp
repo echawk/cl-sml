@@ -188,15 +188,12 @@ checks `val it = (SML-TEXT);' and whose expression is then compiled."
   "Compile the SML file PATHNAME to a Common Lisp form, without evaluating
 it.  Returns the form, the SML package, and the top-level declaration notes
 of COMPILE-SML-PROGRAM-STRING."
-  (with-open-file (stream pathname :direction :input
-                                   :external-format *sml-external-format*)
-    (let ((target-package (ensure-sml-package (or package (pathname->sml-package-name pathname)))))
-      (multiple-value-bind (form declarations)
-          (compile-sml-program-string
-           (read-sml-source stream)
-           :package target-package
-           :source-name (namestring pathname))
-        (values form target-package declarations)))))
+  (let ((target-package (ensure-sml-package (or package (pathname->sml-package-name pathname)))))
+    (multiple-value-bind (form declarations)
+        (compile-sml-program-string (read-sml-source-file pathname)
+                                    :package target-package
+                                    :source-name (namestring pathname))
+      (values form target-package declarations))))
 
 (defun hoisted-sml-function-definition-p (form)
   (and (consp form)
@@ -448,7 +445,7 @@ is discarded otherwise.")
 (defun sml-use-program-segments (pathname package)
   "When the file PATHNAME has several programs and calls `use', the
 (START . END) offsets of its programs, else NIL."
-  (let* ((text (uiop:read-file-string pathname :external-format *sml-external-format*))
+  (let* ((text (read-sml-source-file pathname))
          (*sml-package* (ensure-sml-package (or package (pathname->sml-package-name pathname))))
          (*sml-declaration-positions* (make-sml-declaration-position-table))
          (*sml-ast-positions* (make-sml-ast-position-table))
@@ -466,7 +463,7 @@ is discarded otherwise.")
                 collect (cons start (or end (length text)))))))))
 
 (defun load-sml-file-programs (pathname package compile segments)
-  (let* ((text (uiop:read-file-string pathname :external-format *sml-external-format*))
+  (let* ((text (read-sml-source-file pathname))
          (target-package (ensure-sml-package (or package (pathname->sml-package-name pathname))))
          (result nil))
     (loop for (start . end) in segments

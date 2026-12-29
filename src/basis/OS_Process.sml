@@ -17,7 +17,10 @@ struct
 
     fun isSuccess st = st = 0
     fun terminate st = (use{b = "OS.Process.terminate"} : status -> 'a) st
-    val exit = terminate
+    (* cl-sml: runs what atExit was given, and then terminates *)
+    fun exit st = (use{b = "OS.Process.exit"} : status -> 'a) st
+    val atExit = use{b = "OS.Process.atExit"} : (unit -> unit) -> unit
+    val sleep = use{b = "OS.Process.sleep"} : Time.time -> unit
     fun getEnv name = (use{b = "OS.Process.getEnv"} : string -> string option) name
     fun system command = (use{b = "OS.Process.system"} : string -> status) command
   end

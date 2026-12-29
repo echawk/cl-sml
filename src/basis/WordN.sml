@@ -7,7 +7,7 @@
  *   reduce modulo 2^wordSize.  The overloaded operators (+ etc.) only
  *   apply to them unchecked (HaMLet's overloading classes do not include
  *   them), and then do not reduce.
- * - LargeWord is Word (wordSize 62), so Word64.toLarge loses the top bits.
+ * - LargeWord is Word64 (LargeWord.sml).
  *)
 
 local
@@ -72,15 +72,18 @@ local
   end
 in
 
-structure Word64 :> WORD =
+structure Word64 :> WORD where type word = LargeWord.word =
 struct
-  type word         = Word.word (* the run time's integers, below 2^64 *)
+  type word         = LargeWord.word (* the run time's integers, below 2^64 *)
 
   val wordSize      = 64
 
   val toLarge       = use{b = "Word64.toLarge"} : word -> LargeWord.word
   val toLargeX      = use{b = "Word64.toLargeX"} : word -> LargeWord.word
   val fromLarge     = use{b = "Word64.fromLarge"} : LargeWord.word -> word
+  val toLargeWord   = toLarge
+  val toLargeWordX  = toLargeX
+  val fromLargeWord = fromLarge
   val toInt         = use{b = "Word64.toInt"} : word -> Int.int
   val toIntX        = use{b = "Word64.toIntX"} : word -> Int.int
   val fromInt       = use{b = "Word64.fromInt"} : Int.int -> word
@@ -103,6 +106,11 @@ struct
   val op mod        = use{b = "Word64.mod"} : word * word -> word
   fun ~w            = fromInt 0 - w
 
+  val op<           = use{b = "Word64.<"} : word * word -> bool
+  val op<=          = use{b = "Word64.<="} : word * word -> bool
+  val op>           = use{b = "Word64.>"} : word * word -> bool
+  val op>=          = use{b = "Word64.>="} : word * word -> bool
+
   fun compare(i : word, j) =
       if i < j then LESS else if i = j then EQUAL else GREATER
   fun min(i : word, j) = if i < j then i else j
@@ -116,10 +124,6 @@ struct
       | NONE => NONE
   val fromString    = StringCvt.scanString(scan StringCvt.HEX)
 
-  val op<           = op< : word * word -> bool
-  val op<=          = op<= : word * word -> bool
-  val op>           = op> : word * word -> bool
-  val op>=          = op>= : word * word -> bool
 end;
 
 structure Word32 :> WORD =
@@ -131,6 +135,9 @@ struct
   val toLarge       = use{b = "Word32.toLarge"} : word -> LargeWord.word
   val toLargeX      = use{b = "Word32.toLargeX"} : word -> LargeWord.word
   val fromLarge     = use{b = "Word32.fromLarge"} : LargeWord.word -> word
+  val toLargeWord   = toLarge
+  val toLargeWordX  = toLargeX
+  val fromLargeWord = fromLarge
   val toInt         = use{b = "Word32.toInt"} : word -> Int.int
   val toIntX        = use{b = "Word32.toIntX"} : word -> Int.int
   val fromInt       = use{b = "Word32.fromInt"} : Int.int -> word
@@ -181,6 +188,9 @@ struct
   val toLarge       = use{b = "Word16.toLarge"} : word -> LargeWord.word
   val toLargeX      = use{b = "Word16.toLargeX"} : word -> LargeWord.word
   val fromLarge     = use{b = "Word16.fromLarge"} : LargeWord.word -> word
+  val toLargeWord   = toLarge
+  val toLargeWordX  = toLargeX
+  val fromLargeWord = fromLarge
   val toInt         = use{b = "Word16.toInt"} : word -> Int.int
   val toIntX        = use{b = "Word16.toIntX"} : word -> Int.int
   val fromInt       = use{b = "Word16.fromInt"} : Int.int -> word

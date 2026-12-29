@@ -2,9 +2,6 @@
  * (c) Andreas Rossberg 2001-2025
  *
  * Standard ML Basis Library
- *
- * Note:
- * - Dropped deprecated {from,to}LargeWord functions.
  *)
 
 structure Word :> WORD where type word = word =
@@ -13,9 +10,13 @@ struct
 
   val wordSize     = use{b = "Word.wordSize"} () : int
 
-  fun toLarge w    = w
-  fun toLargeX w   = w
-  fun fromLarge w  = w
+  (* cl-sml: LargeWord is Word64 *)
+  val toLarge      = use{b = "Word.toLarge"} : word -> LargeWord.word
+  val toLargeX     = use{b = "Word.toLargeX"} : word -> LargeWord.word
+  val fromLarge    = use{b = "Word.fromLarge"} : LargeWord.word -> word
+  val toLargeWord  = toLarge
+  val toLargeWordX = toLargeX
+  val fromLargeWord = fromLarge
   val toInt        = use{b = "Word.toInt"} : word -> Int.int
   val toIntX       = use{b = "Word.toIntX"} : word -> Int.int
   val fromInt      = use{b = "Word.fromInt"} : Int.int -> word

@@ -55,9 +55,9 @@ use "Position.sml";
 use "WORD-sig.sml";
 use "Word.sml";
 use "Word8.sml";
-use "LargeWord.sml";
 use "IntN.sml";             (* cl-sml: Int64, Int32, Int16, Int8 *)
 use "WordN.sml";            (* cl-sml: Word64, Word32, Word16 *)
+use "LargeWord.sml";
 
 use "IEEE_REAL-sig.sml";
 use "IEEEReal.sml";
@@ -92,6 +92,9 @@ use "RealArray.sml";        (* cl-sml: RealVector, RealArray *)
 use "ARRAY2-sig.sml";       (* cl-sml *)
 use "Array2.sml";           (* cl-sml *)
 
+use "PACK_WORD-sig.sml";    (* cl-sml *)
+use "PackWord.sml";         (* cl-sml: PackWord<N>{Big,Little}, PackReal{Big,Little} *)
+
 use "BYTE-sig.sml";
 use "Byte.sml";
 use "TEXT-sig.sml";
@@ -120,15 +123,17 @@ use "Date.sml";             (* cl-sml *)
 use "OS_FILE_SYS-sig.sml";
 use "OS_PATH-sig.sml";
 use "OS_PROCESS-sig.sml";
-(*use "OS_IO-sig.sml";*)
+use "OS_IO-sig.sml";        (* cl-sml *)
 use "OS-sig.sml";
 use "OS_Path.sml";
 use "OS_FileSys.sml";
 use "OS_Process.sml";
-(*use "OS_IO.sml";*)
+use "OS_IO.sml";            (* cl-sml *)
 use "OS.sml";
 use "COMMAND_LINE-sig.sml";
 use "CommandLine.sml";
+
+use "ClSml.sml";            (* cl-sml *)
 
 use "values.sml";
 
