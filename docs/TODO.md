@@ -69,9 +69,9 @@
     evaluation; datatype constructors and the members a functor instance
     binds only at run time are still global (same tags each time).
   - Extensions beyond the Definition that real programs need: or-patterns
-    `(p | q)` in rules and `fun` clauses, vector expressions `#[a, b]`,
-    `withtype` in signatures.  Not there: vector patterns `#[p, q]` (JonPRL),
-    `where S = T` for structures (abbot), or-patterns in `val`.  Nothing
+    `(p | q)` in rules and `fun` clauses, vector expressions and patterns
+    `#[a, b]`, `withtype` in signatures, `where S = T` for structures.  Not
+    there: or-patterns in `val`.  Nothing
     checks that the alternatives of an or-pattern bind the same variables.
   - Known gap: in a functor's body, a structure declared by `let` that
     opens the functor's argument does not see its members ("unbound

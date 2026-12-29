@@ -555,7 +555,7 @@ is true after an `open' or `include' in it."
 level, those it mentions but does not bind itself, and those of them that it
 only mentions where they may come from a structure it has opened or a
 signature it includes; and TOKENS.  They are lists of (KIND . NAME) with the kinds
-:structure, :signature and :functor; a mentioned :structure may be a functor.
+:structure, :signature and :functor.
 This only reads as much syntax as that takes."
   (let ((defined nil) (mentioned nil) (certain nil) (previous nil) (opening nil)
         (blocks (list (make-module-scan-block)))
@@ -569,8 +569,7 @@ This only reads as much syntax as that takes."
                  (unless (some (lambda (block)
                                  (find-if (lambda (module)
                                             (and (string= (cdr module) name)
-                                                 (eq (eq (car module) :signature)
-                                                     (eq kind :signature))))
+                                                 (eq (car module) kind)))
                                           (append (scan-block-parameters block)
                                                   (scan-block-names block))))
                                blocks)
@@ -596,7 +595,7 @@ This only reads as much syntax as that takes."
                   (when (every (lambda (block) (member (scan-block-kind block) '(nil :in))) blocks)
                     (pushnew (cons kind name) defined :test #'equal))
                   (setf header (list kind blocks parens) type-equals nil)))))
-      (dolist (token tokens)
+      (loop for (token next) on tokens do
         (let ((kind (sml-token-kind token)) (value (sml-token-value token)))
           (case kind
             (:long (unless (eq expect :signatures) (mention :structure value)))
@@ -605,7 +604,10 @@ This only reads as much syntax as that takes."
                (:name (bind (second expect) value) (setf expect nil))
                (:signature (mention :signature value) (setf expect nil))
                (:signatures (mention :signature value))
-               (:structures (mention :structure value))))
+               (:structures (mention (if (and next (sml-token-reserved-p next :lparen))
+                                         :functor
+                                         :structure)
+                                     value))))
             (:reserved
              ;; `structure A : S' in a signature has no `='.
              (when (and (in-header-p)
@@ -686,9 +688,7 @@ before those that mention it, otherwise in the order given."
                                     (list item mentioned uncertain)))))
       (loop for (item mentioned uncertain) in mentions
             do (dolist (module mentioned)
-                 (let ((other (or (gethash module definers)
-                                  (and (eq (car module) :structure)
-                                       (gethash (cons :functor (cdr module)) definers)))))
+                 (let ((other (gethash module definers)))
                    (when (and other (not (eq other item)))
                      (push (cons other (not (member module uncertain :test #'equal)))
                            (gethash item needs)))))))

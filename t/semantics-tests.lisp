@@ -2023,3 +2023,48 @@ val rec _ = fn x => h x and h = fn 0 => 0 | n => h (n - 1);
 structure S = struct val rec _ = fn x => x val y = 3 end;
 val () = let val rec _ : int -> int = fn x => x in print (f (g \"ok\") ^ \"\\n\") end;
 val () = print (Int.toString (S.y + h 5) ^ \"\\n\");"))))
+
+(test vector-patterns
+  ;; #[p, ...] matches a vector of that many elements (SML/NJ, Successor ML).
+  (let ((program "datatype t = V of int vector | N;
+fun len #[] = 0 | len #[_] = 1 | len #[_, _] = 2 | len _ = 9;
+fun f (V #[1, x]) = x | f (V #[x]) = x + 100 | f (V #[x, 2]) = x + 200 | f (V v) = Vector.length v | f N = ~1;
+fun g #[SOME (a, b), NONE] = a ^ b | g #[NONE, p as SOME (\"x\", _)] = #2 (valOf p) | g _ = \"?\";
+val #[a, b, c] = Vector.tabulate (3, fn i => i * i);
+fun swap (p as #[x, y]) = Vector.concat [p, #[y, x]] | swap v = v;
+val () = print (String.concatWith \" \" (map Int.toString
+  [len #[], len #[()], len #[1.0, 2.0], len #[1, 2, 3], f (V #[1, 7]), f (V #[5]), f (V #[4, 2]), f (V #[4, 3]), f N,
+   a + b + c, Vector.foldl (fn (x, n) => 10 * n + x) 0 (swap #[1, 2])]) ^ \"\\n\");
+val () = print (g #[SOME (\"a\", \"b\"), NONE] ^ g #[NONE, SOME (\"x\", \"c\")] ^ g #[NONE] ^ \"\\n\");"))
+    (is (string= (lines "0 1 2 9 7 105 204 2 -1 5 1221" "abc?")
+                 (substitute #\- #\~ (run-sml-with-and-without-trees program))))
+    (is (string= (run-sml program) (let ((cl-sml:*sml-ir* nil)) (run-sml program)))))
+  (signals error (run-sml "fun f #[1, \"a\"] = 1")))
+
+(test where-structure
+  ;; SML/NJ's `where A = B' stands for `where type A.t = B.t' for each t.
+  (is (string= (lines "6")
+               (run-sml "signature KEY = sig type t val v : t structure D : sig type u end end;
+signature TABLE = sig structure Key : KEY structure K2 : KEY type elem val f : Key.t * K2.t * elem -> int end;
+structure IntKey : KEY = struct type t = int val v = 3 structure D = struct type u = string end end;
+functor F (structure T : TABLE where Key = IntKey and K2 = IntKey and type elem = int) = struct val x = T.f (1, 2, 3) end;
+structure T = struct structure Key = IntKey structure K2 = IntKey type elem = int fun f (a, b, c) = a + b + c end;
+structure R = F (structure T = T);
+val () = print (Int.toString R.x ^ \"\\n\");")))
+  (signals error (run-sml "signature S = sig structure A : sig type t end end;
+structure B = struct end; signature T = S where A = B;")))
+
+(test an-instances-constructors-hide-those-opened-before
+  ;; Those of an earlier compilation unit are known by their symbols, those of
+  ;; a functor instance of the unit being compiled only when it runs.
+  (is (string= (lines "5 5 7")
+               (run-sml "functor R (val n : int) = struct datatype 'a view = $ of string * 'a | V of int infix $ fun mk 0 = V n | mk k = \"k\" $ k end;
+structure Syn = struct datatype 'a view = $ of int * 'a | V of int end;"
+                        "structure C = R (val n = 7);
+infix $;
+structure P = struct
+  open Syn
+  local open C in fun f M = case mk M of _ $ v => v | V n => n end
+  fun g M = let open C in case mk M of _ $ v => v | _ => ~1 end
+end;
+val () = print (Int.toString (P.f 5) ^ \" \" ^ Int.toString (P.g 5) ^ \" \" ^ Int.toString (P.f 0) ^ \"\\n\");"))))

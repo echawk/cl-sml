@@ -84,7 +84,7 @@ signature is unknown), and whether the list is complete."
            (if found
                (sml-signature-exports found (1+ depth))
                (values nil nil))))
-        (:sig-where (sml-signature-exports (second sigexp) depth))
+        ((:sig-where :sig-where-structure) (sml-signature-exports (second sigexp) depth))
         (:sig
          (let ((names nil)
                (complete t))
@@ -1017,6 +1017,13 @@ FORMS: a vector with the record's shape in slot 0."
             always (string= label (princ-to-string i)))
       `(sml-tuple ,@forms)
       `(vector (load-time-value (sml-record-shape ',labels) t) ,@forms)))
+
+(defun vector-pattern-length (ctor-node)
+  "N, if CTOR-NODE is the parser's constructor `#[N' of the pattern
+#[p1, ..., pN], which is applied to a tuple pattern; else NIL."
+  (let ((name (second ctor-node)))
+    (and (stringp name) (string-prefix-p "#[" name)
+         (parse-integer name :start 2))))
 
 (defun vector-width-test (variable width)
   "A test that VARIABLE is a simple-vector of WIDTH slots.  Not written
@@ -2116,6 +2123,14 @@ Otherwise the fields are found by label (SML-RECORD-REF)."
        `(guard1 ,alias t ,alias ,(compile-pat (third pat)
                                               local-exceptions
                                               lexical-env))))
+
+    ((and (listp pat) (eq (car pat) :pat-app) (vector-pattern-length (second pat)))
+     (let ((it (gensym "VECTOR")))
+       `(guard1 ,it ,(vector-width-test it (vector-pattern-length (second pat)))
+                ,@(loop for item in (rest (third pat))
+                        for i from 0
+                        append `((svref ,it ,i)
+                                 ,(compile-pat item local-exceptions lexical-env))))))
 
     ((and (listp pat) (eq (car pat) :pat-app))
      (if (string= (second (second pat)) "ref")
@@ -4031,7 +4046,10 @@ structure S's members are bound under its own name."
                             *sml-local-structure-members*))
              (let* ((source-symbol (sml-visible-symbol (qualify-sml-name source member)))
                     (canonical (sml-constructor-canonical-symbol source-symbol)))
-               (when (and canonical (not (substructure-member-p member)))
+               ;; What is no known constructor hides one of its name too:
+               ;; those of a functor instance of this program are not
+               ;; registered yet.
+               (unless (substructure-member-p member)
                  (push (cons member canonical) bindings))))))))
     (:local
      (with-structure-scope ((declarations-structure-scope (second dec)))

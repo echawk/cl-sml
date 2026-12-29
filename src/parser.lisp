@@ -62,6 +62,7 @@
 ;;;   strexp: (:struct decs)  (:str-id "longstrid")  (:str-app funid strexp)
 ;;;           (:str-constraint strexp sigexp :opaque bool)  (:str-let decs strexp)
 ;;;   sigexp: (:sig specs)  (:sig-id name)  (:sig-where sigexp tyvars "longtycon" ty)
+;;;           (:sig-where-structure sigexp "longstrid" "longstrid")
 ;;;   specs:  (:spec-val name ty)  (:spec-type tyvars name [ty])
 ;;;           (:spec-eqtype tyvars name)  (:spec-datatype ((tyvars name ctor-defs)...)
 ;;;                                    [((tyvars name ty)...)])   the second: withtype
@@ -814,7 +815,7 @@ mixed without parentheses (Definition section 2.6)."
   (case (sml-token-kind token)
     ((:int :word :real :string :char :long :alnum :symbolic) t)
     (:reserved (member (sml-token-value token)
-                       '(:underscore :op :lbrace :lparen :lbracket)))
+                       '(:underscore :op :lbrace :lparen :lbracket :hash)))
     (t nil)))
 
 (defun sml-pattern-operator-token-p (token)
@@ -946,6 +947,17 @@ where PAT is."
                   (t
                    (expect-sml-reserved :rparen)
                    first)))))
+         (:hash
+          ;; `#[p, ...]', like the expression an extension (see
+          ;; VECTOR-PATTERN-LENGTH).
+          (expect-sml-reserved :lbracket)
+          (let ((items nil))
+            (unless (at-sml-reserved-p :rbracket)
+              (loop do (push (parse-sml-pat) items)
+                    while (accept-sml-reserved :comma)))
+            (expect-sml-reserved :rbracket)
+            (list :pat-app (list :pat-ctor (format nil "#[~D" (length items)))
+                  (cons :pat-tuple (nreverse items)))))
          (:lbracket
           (let ((items nil))
             (unless (at-sml-reserved-p :rbracket)
@@ -1781,21 +1793,27 @@ into scope, when known.  Returns them as (status . name) pairs."
     (values (parse-sml-where-clauses sigexp) environment)))
 
 (defun parse-sml-where-clauses (sigexp)
-  "`where type tyvarseq longtycon = ty', also joined by `and type'."
-  (loop while (and (at-sml-reserved-p :where)
-                   (sml-token-reserved-p (sml-token-ahead 1) :type))
-        do (next-sml-token)
-           (next-sml-token)
-           (loop
-             (let* ((tyvars (parse-sml-tyvarseq))
-                    (longtycon (sml-token-value (expect-sml-tycon t))))
-               (expect-sml-reserved :equals)
-               (setf sigexp (list :sig-where sigexp tyvars longtycon (parse-sml-ty))))
-             (unless (and (at-sml-reserved-p :and)
-                          (sml-token-reserved-p (sml-token-ahead 1) :type))
-               (return))
-             (next-sml-token)
-             (next-sml-token)))
+  "`where type tyvarseq longtycon = ty' and SML/NJ's `where longstrid =
+longstrid', also joined by `and'."
+  (flet ((clause-p ()                   ; after `where' or `and'?
+           (or (sml-token-reserved-p (sml-token-ahead 1) :type)
+               (and (member (sml-token-kind (sml-token-ahead 1)) '(:alnum :long))
+                    (sml-token-reserved-p (sml-token-ahead 2) :equals)
+                    (member (sml-token-kind (sml-token-ahead 3)) '(:alnum :long))))))
+    (loop while (and (at-sml-reserved-p :where) (clause-p))
+          do (loop
+               (next-sml-token)
+               (if (accept-sml-reserved :type)
+                   (let* ((tyvars (parse-sml-tyvarseq))
+                          (longtycon (sml-token-value (expect-sml-tycon t))))
+                     (expect-sml-reserved :equals)
+                     (setf sigexp (list :sig-where sigexp tyvars longtycon (parse-sml-ty))))
+                   (let ((longstrid (sml-token-value (next-sml-token))))
+                     (expect-sml-reserved :equals)
+                     (setf sigexp (list :sig-where-structure sigexp longstrid
+                                        (sml-token-value (next-sml-token))))))
+               (unless (and (at-sml-reserved-p :and) (clause-p))
+                 (return)))))
   sigexp)
 
 (defun parse-sml-sig-body ()

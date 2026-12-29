@@ -48,6 +48,13 @@
     "src/num/extra_theories" "src/unwind" "src/pred_set/src" "src/datatype/record" "src/datatype"
     "src/monad" "src/list/src" "src/quantHeuristics" "src/pattern_matches"
     "src/HolSat/vector_def_CNF" "src/boss/ml_evaluation" "src/opentheory/reader" "src/boss"
+    ;; src/parallel_builds/core
+    "src/sort" "src/update" "src/bag" "src/res_quan/src" "src/string" "src/n-bit" "src/TeX"
+    "src/finite_maps" "src/pred_set/src/more_theories" "src/monad/more_monads" "src/integer"
+    "src/search" "src/algebra/base" "src/algebra/construction" "src/rational" "src/real"
+    "src/real/analysis" "src/float" "src/floating-point" "src/transfer" "src/coalgebras"
+    "src/datatype/inftree" "src/Boolify/src" "src/emit" "src/hol88" "src/HolSmt" "src/HolQbf"
+    "src/probability" "src/num/theories/cv_compute/automation"
     "../t/hol"))
 
 (defparameter *variants*
@@ -417,9 +424,24 @@ later files declare constructors and infixes at top level."
         (load-file (theory-file name type)))
       (setf (gethash key *loaded*) :loaded))))
 
+(defun directory-theories (directory)
+  "The theories whose scripts are in DIRECTORY, a directory of HOL's."
+  (sort (loop for file in (uiop:directory-files (merge-pathnames directory *hol*) "*Script.sml")
+              for name = (pathname-name file)
+              collect (concatenate 'string (subseq name 0 (- (length name) (length "Script")))
+                                   "Theory"))
+        #'string<))
+
 (defun need (&rest names)
-  "Load the structures (or functors, or signatures) NAMES and what they need."
-  (dolist (name names)
+  "Load the structures (or functors, or signatures) NAMES and what they need.
+A name that ends in `/' stands for the theories of that directory."
+  ;; A proof sees every theory loaded before it (srw_ss () has their
+  ;; simplifications), so theories are best proved in the order of HOL's
+  ;; own build, *DIRECTORIES*.
+  (dolist (name (loop for name in names
+                      if (uiop:string-suffix-p name "/")
+                        append (directory-theories name)
+                      else collect name))
     (or (need-in *structures* name) (gethash name *structures*)
         (need-in *signatures* name) (gethash name *signatures*)
         (error "No HOL module is called ~A" name))))

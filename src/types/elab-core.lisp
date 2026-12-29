@@ -535,6 +535,8 @@ constructor or exception constructor."
 
 (defun elab-pat-constructor (c pat name ctor-node arg-pat)
   "[Rule 41] longvid atpat."
+  (when (cl-sml::vector-pattern-length ctor-node)
+    (return-from elab-pat-constructor (elab-pat-vector c name arg-pat)))
   (let ((valstr (if (string= name "::")
                     (lookup-vid (make-context (starting-env)) "::")
                     (lookup-long-vid c name ctor-node))))
@@ -556,6 +558,18 @@ constructor or exception constructor."
                        (second type) arg-type)
              (values arg-ve (third type)
                      (constructor-spat valstr (third type) name arg-spat)))))))))
+
+(defun elab-pat-vector (c name items-pat)
+  "#[p1, ..., pn], for the tuple pattern ITEMS-PAT of the elements.  In match
+checking the vectors of each length are a constructor, one of infinitely many."
+  (multiple-value-bind (ve type spat) (elab-pat c items-pat)
+    (let* ((vector (repr (instantiate (valstr-scheme (lookup-long-vid c "ClSml.vector" items-pat)))))
+           (element (third (repr (second vector))))) ; of 'a list -> 'a vector
+      (loop for (nil . item-type) in (expand-record type)
+            for item in (rest items-pat)
+            do (unify-at item "the elements of a vector have different types"
+                         element item-type))
+      (values ve (third vector) (list :con name *t-exn* spat)))))
 
 (defun elab-pat-record (c pat items flexible)
   (let ((ve nil)

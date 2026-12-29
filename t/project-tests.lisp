@@ -111,6 +111,14 @@ val () = print (Main.name ^ \"\\n\")"
           (is (string= "main.sml" (fifth names)))))
       (is (string= (format nil "int7~%") (run-project file))))))
 
+(test cm-files-with-a-functor-and-a-structure-of-one-name
+  (with-files (directory
+               "main.cm" "Group is a.sml b.sml"
+               "a.sml" "structure T = T (val x = 1)
+val () = print (Int.toString T.y ^ \"\\n\")"
+               "b.sml" "functor T (val x : int) = struct val y = x + 1 end")
+    (is (equal '("b.sml" "a.sml") (item-names (merge-pathnames "main.cm" directory))))))
+
 (test cm-files-that-need-each-other
   (with-files (directory
                "bad.cm" "Group is a.sml b.sml"

@@ -59,6 +59,7 @@ else was tried.
 | celf | 204 | passes its regression list (`tests/sources.test`): all 61 files, from under a second to two minutes (`cml.clf`) |
 | metis 2.4 | 1 | its test program prints the expected 926 lines (`test/result.ok`), but for 8 percentages from random models |
 | opentheory | 1 | its test program prints the expected 593 lines; the tool makes a package repository and installs six theories |
+| JonPRL | 343 | all 14 commands of its `make test` succeed, the longest in 5 s |
 | qcheck | 154 | its tests run; those of `Int<N>`, `Bool` and `Char` pass.  `String/from-to`, `String/invalid` and `Date/from-to` fail because they expect what the Basis Library does not say (`fromString` stops at a character it cannot read; `Date.toString` writes days as `04`) |
 | smlfmt | 1,993 | formats a small file as it should |
 | wpp, ml-mukanren | 4, 1 | the examples in the sources give the results the comments say |
@@ -71,13 +72,13 @@ else was tried.
 
 What stops the others, as far as looked into:
 
-- **vector patterns** `#[p, q]`: JonPRL.
-- **`where S = T`** for structures: abbot.
+- **names that only SML/NJ has on top level** (`revAppend`): abbot.
 - **SML/NJ's compiler as a library**: MLPolyR, athena, smlformat.
 - **files that are not in the repository**: interim, cluttex, timl, urweb,
   tiger, seqmod.  sml-cidre's CM file is out of date.
-- **not looked into yet**: sml-redprl, ponyo, modern-compiler, and the
-  compilers.
+- **`INetSock`** and `NetHostDB`: ponyo.  A lexer rule that ml-lex refuses:
+  modern-compiler.
+- **not looked into yet**: sml-redprl and the compilers.
 
 metis and opentheory have a Makefile that joins their sources with a script,
 `mlpp`.  Each has a file for Poly/ML, `PortablePolyml.sml`, in which

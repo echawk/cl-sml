@@ -388,6 +388,9 @@ the checker gave PAT no type of its own)."
             (let* ((ctor-node (second pat))
                    (arg-type (ir-arrow-domain (ir-node-type ctor-node))))
               (cond
+                ((vector-pattern-length ctor-node)
+                 (ir :p-con type (second ctor-node) :vector
+                     (vector-pattern-length ctor-node) (sub (third pat))))
                 ((string= (second ctor-node) "ref")
                  (ir :p-ref type (sub (third pat) (and (ir-type-named-p type "ref")
                                                        (third type)))))
@@ -1119,6 +1122,10 @@ bind around the node.  A hoisted case action takes the ones it uses.")
         (:bound-eql `(guard1 ,it (and (boundp ',data) (eql ,it (symbol-value ',data)))))
         (:value-eql `(guard1 ,it (eql ,it (symbol-value ',data))))
         (:tag-p `(guard1 ,it (sml-constructor-tag-p ,it ',data)))
+        (:vector `(guard1 ,it ,(vector-width-test it data)
+                          ,@(loop for subpattern in (third payload)
+                                  for i from 0
+                                  append `((svref ,it ,i) ,(ir-emit-pattern subpattern)))))
         ;; Constructors applied to PAYLOAD.
         (:functor-tag `(guard1 ,it (and (consp ,it) (eq (car ,it) ,data))
                                (cdr ,it) ,(ir-emit-pattern payload)))
@@ -1453,10 +1460,11 @@ matched against FORM."
 
 (defun dt-field-form (form index)
   "The field INDEX of the tuple or record FORM."
-  (if (and (consp form) (eq (first form) 'sml-constructed-argument))
-      ;; Without making the tuple.
-      `(sml-constructed-field ,(second form) ,index)
-      `(svref ,form ,index)))
+  (case (and (consp form) (first form))
+    ;; Without making the tuple.
+    (sml-constructed-argument `(sml-constructed-field ,(second form) ,index))
+    (:vector-elements `(svref (ir-known simple-vector ,(second form)) ,(1- index)))
+    (t `(svref ,form ,index))))
 
 (defun dt-static-key (pattern)
   "The key of a constant or of a constructor whose tag is known, or NIL."
@@ -1501,9 +1509,11 @@ matched against FORM."
                          collect `(svref (ir-known simple-vector ,value) ,i)))))
     (:exn (and payloadp (list `(cdr ,value))))
     (:con (and payloadp
-               (list (if (eq (second key) :functor-tag)
-                         `(cdr ,value)
-                         `(sml-constructed-argument ,value)))))))
+               (list (case (second key)
+                       (:functor-tag `(cdr ,value))
+                       ;; Only DT-FIELD-FORM sees this: the pattern is a tuple.
+                       (:vector `(:vector-elements ,value))
+                       (t `(sml-constructed-argument ,value))))))))
 
 (defun dt-subpatterns (key pattern value width)
   "The WIDTH patterns of the subterms that PATTERN, of KEY, matches against
@@ -1670,6 +1680,7 @@ whose tag is not known at compile time (see IR-EMIT-CONSTRUCTOR-PATTERN)."
           (:bound-eql `(and (boundp ',data) (eql ,value (symbol-value ',data))))
           (:value-eql `(eql ,value (symbol-value ',data)))
           (:tag-p `(sml-constructor-tag-p ,value ',data))
+          (:vector `(= (length (ir-known simple-vector ,value)) ,data))
           (:functor-tag `(and (consp ,value) (eq (car ,value) ,data)))
           (:unknown-repr `(sml-constructed-with-tag-p ,value ',data))
           (:variable `(sml-constructed-with-tag-p ,value ,(constructor-value-tag-form data)))

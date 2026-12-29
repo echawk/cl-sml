@@ -174,7 +174,41 @@ StaticEnv.isWellFormed)."
              (setf (gethash tyname phi) tyfcn)
              (let ((result (realise-env env phi)))
                (check-well-formed result sigexp)
-               result))))))))
+               result)))))
+      (:sig-where-structure (elab-where-structure c sigexp)))))
+
+(defun elab-where-structure (c node)
+  "SML/NJ's sigexp where longstrid1 = longstrid2: `where type
+longstrid1.t = longstrid2.t' for each flexible type t of longstrid1, those of
+its substructures included."
+  (destructuring-bind (inner longstrid1 longstrid2) (rest node)
+    (let* ((stamp *stamp*)
+           (env (elab-sigexp-env c inner))
+           (env1 (multiple-value-bind (strids last) (split-long-name longstrid1)
+                   (or (env-lookup-strids env (append strids (list last)))
+                       (elab-error node "unknown structure ~A in where" longstrid1))))
+           (env2 (or (lookup-long-strid c longstrid2 node) (make-env)))
+           (phi (make-hash-table :test 'eq)))
+      (labels ((walk (env1 env2)
+                 (loop for (tycon . tystr1) in (env-te env1)
+                       for tyname = (tyfcn-tyname (tystr-tyfcn tystr1))
+                       for tystr2 = (cdr (assoc tycon (env-te env2) :test #'string=))
+                       when (and tyname (> (tyname-stamp tyname) stamp))
+                         do (unless tystr2
+                              (elab-error node "where: ~A has no type ~A" longstrid2 tycon))
+                            (let ((tyfcn (tystr-tyfcn tystr2)))
+                              (unless (= (tyname-arity tyname) (length (tyfcn-params tyfcn)))
+                                (elab-error node "where does not respect the arity of type ~A" tycon))
+                              (when (and (tyname-equality tyname) (not (tyfcn-admits-equality-p tyfcn)))
+                                (elab-error node "where does not respect the equality of type ~A" tycon))
+                              (setf (gethash tyname phi) tyfcn)))
+                 (loop for (strid . sub1) in (env-se env1)
+                       for sub2 = (env-lookup-strid env2 strid)
+                       when sub2 do (walk sub1 sub2))))
+        (walk env1 env2))
+      (let ((result (realise-env env phi)))
+        (check-well-formed result node)
+        result))))
 
 ;;;; Specifications [rules 68-84, Appendix A]
 
