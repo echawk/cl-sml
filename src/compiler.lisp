@@ -4218,12 +4218,18 @@ structure S's members are bound under its own name."
                     (loop for (name . full-name) in prefixes
                           collect (list name :global full-name)))))
       (case (and (consp dec) (car dec))
-        (:structure (scope (structure-declaration-members dec)))
+        (:structure
+         (let ((scope (scope (structure-declaration-members dec)))
+               (descriptor (functor-scope-inner-structure dec)))
+           (when descriptor
+             (setf (third scope) (list (cons name descriptor))))
+           scope))
         (:structure-app (scope (structure-application-members dec)))
         (:structure-alias
          (let ((descriptor (functor-scope-structure (third dec)))
                (source-name (resolve-structure-prefix (third dec))))
-           (if (and descriptor (not top-level-p))
+           (if (and descriptor
+                    (or (not top-level-p) (not (eq (first descriptor) :global))))
                (list nil nil (list (cons name descriptor)))
                (let ((members (lookup-sml-module-members-for-compiler
                                source-name
@@ -4253,6 +4259,63 @@ structure S's members are bound under its own name."
            (declarations-structure-scope (third dec) top-level-p)))
         (otherwise (list nil nil nil))))))
 
+;;; A structure that a functor's body declares inside an expression is
+;;; compiled like one at top level (COMPILE-LOCAL-DECLS-INTO-BODY).  What it
+;;; opens or renames may be the functor's argument or another structure whose
+;;; members are variables, though, and its members are these variables then.
+(defun functor-scope-inner-structure (dec)
+  "The descriptor of the structure that DEC, a :structure declaration in an
+expression of a functor's body, declares; NIL when the name it is compiled
+under is enough to find its members."
+  (when *functor-scope-structures*
+    (let ((full-name (qualified-structure-declaration-name dec))
+          (members nil) (structures nil) (opened nil))
+      (labels ((variables-p (descriptor)
+                 (and descriptor (not (eq (first descriptor) :global))))
+               (note (dec scope bindings)
+                 (setf structures (append (third scope) structures))
+                 (if (eq (car dec) :open)
+                     (dolist (name (split-sml-module-names (second dec)))
+                       (let ((descriptor (functor-scope-structure name)))
+                         (if (variables-p descriptor)
+                             (push descriptor opened)
+                             (note-names (list `(:open (,name)))))))
+                     (note-names (list dec)))
+                 ;; What stands for a variable of the functor's body.
+                 (when (member (car dec) '(:open :datatype-replication))
+                   (dolist (binding (reverse bindings))
+                     (unless (symbol-package (cdr binding))
+                       (push binding members)))))
+               (note-names (decs)
+                 (dolist (name (declarations-bound-names decs *sml-local-structure-members*))
+                   (unless (substructure-member-p name)
+                     (push (cons name (sml-bound-symbol (qualify-sml-name full-name name)))
+                           members))))
+               (walk (decs visiblep next)
+                 (if (null decs)
+                     (funcall next)
+                     (destructuring-bind (dec . rest) decs
+                       (let* ((scope (declaration-structure-scope dec t))
+                              (bindings (declaration-binding-symbol-bindings dec))
+                              (next (in-compiler-scope-function
+                                     (lambda ()
+                                       (with-structure-scope (scope)
+                                         (let ((*sml-binding-symbol-env*
+                                                 (append bindings *sml-binding-symbol-env*)))
+                                           (walk rest visiblep next)))))))
+                         (cond ((eq (car dec) :local)
+                                (walk (second dec) nil
+                                      (lambda () (walk (third dec) visiblep next))))
+                               (t (when visiblep
+                                    (note dec scope bindings))
+                                  (funcall next))))))))
+        (let ((*sml-module-prefix* full-name))
+          (walk (third dec) t (lambda ()))))
+      (when (or opened
+                (find :global structures :key #'cadr :test-not #'eq)
+                (find nil members :key (lambda (member) (symbol-package (cdr member)))))
+        (list :lexical members structures opened)))))
+
 (defun declarations-structure-scope (decs &optional top-level-p)
   "What DECLARATION-STRUCTURE-SCOPE gives for all of DECS, the newest first."
   (let ((scope (list nil nil nil)))
@@ -4261,6 +4324,11 @@ structure S's members are bound under its own name."
                           (with-structure-scope (scope)
                             (declaration-structure-scope dec top-level-p))
                           scope)))))
+
+(defun long-name-qualifier (name)
+  "\"A.B\" for the long name \"A.B.x\", or NIL."
+  (let ((dot (position #\. name :from-end t)))
+    (and dot (plusp dot) (subseq name 0 dot))))
 
 (defun declaration-binding-symbol-bindings (dec)
   (case (and (consp dec) (car dec))
@@ -4296,6 +4364,17 @@ structure S's members are bound under its own name."
      (mapcar (lambda (name)
                (cons name (current-binding-symbol name)))
              (declarations-bound-names (list dec) *sml-local-structure-members*)))
+    (:datatype-replication
+     ;; The constructors of a datatype of a functor's argument are variables.
+     (let ((qualifier (long-name-qualifier (string-trim '(#\Space #\Tab #\Newline #\;)
+                                                        (third dec)))))
+       (mapcar (lambda (name)
+                 (let ((source (and *functor-scope-structures*
+                                    (resolved-sml-symbol (qualify-sml-name qualifier name)))))
+                   (cons name (if (and source (symbolp source) (null (symbol-package source)))
+                                  source
+                                  (current-binding-symbol name)))))
+               (declaration-direct-bound-names dec))))
     (otherwise
      (mapcar (lambda (name)
                (cons name (current-binding-symbol name)))

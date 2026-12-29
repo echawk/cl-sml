@@ -2,8 +2,9 @@
 
 cl-sml loads HOL4 up to `bossLib`, the environment that HOL4's `hol` command
 starts with, and proves the theories on the way with HOL4's own proof
-scripts.  The sources are those of the submodule `HOL/` (dbf9bb4, October
-2026) with the standard kernel.
+scripts; and most of the theories after it, up to real analysis and
+probability ([below](#theories-after-bosslib)).  The sources are those of
+the submodule `HOL/` (dbf9bb4, October 2026) with the standard kernel.
 
     git submodule update --init HOL        # 150 MB
     scripts/hol4                           # bossLib, then t/hol/smokeScript.sml
@@ -78,15 +79,51 @@ and each has a test now (the end of `t/semantics-tests.lisp`):
 - `OS`: errors by name, `atExit`, `sleep`, `access` with modes, `setTime`,
   `readLink`, `fileId`, and `rename` and `system` after `chDir`.
 
+- (Later, from the theories after `bossLib`.)  Compile times that grew with
+  the square of a functor's size, and a line of Lisp for each member of each
+  structure that was opened: a script opens HOL4's parser again for every
+  theorem, and the 25,000 lines of `real_topology` became 450 MB.
+
+## Theories after bossLib
+
+`make-theories` in `t/hol/holbuild.lisp` makes any others, given theories or
+the modules that need them:
+
+    sbcl --dynamic-space-size 8GB --control-stack-size 1GB
+    * (ql:quickload :cl-sml) (require :sb-posix)
+    * (load "t/hol/holbuild.lisp")
+    * (cl-sml-hol::load-hol '("boolLib"))
+    * (cl-sml-hol::make-theories '("wordsTheory" "realLib") :processes 3)
+
+It returns the theories that could not be made.  HOL4's proof scripts find
+their way with what is loaded (simplification sets, parsing rules), so each
+is run in a process that has loaded what the script mentions and nothing
+else, as under Holmake.  Such a process is forked from one that had already
+loaded a part of it; the `*stages*` are places in HOL4 where many scripts
+part ways.  Each process takes 1 to 3 GB, the largest scripts more.
+
+Made this way so far (2026-12-29), 202 theories with those up to `bossLib`:
+strings, machine words, bags, finite maps, sorting, integers and Cooper's
+procedure, rationals, monads, algebra (`group`, `ring`), the real numbers,
+real analysis (`real_topology`, sequences, limits, derivatives, power series,
+transcendental functions, complex numbers, integration), floating point,
+`transfer`, lazy lists and trees, ordinals, `emit`, HolSmt, `cv_compute`, and
+measure theory up to `lebesgue`, `martingale` and `probability`.  Their
+signatures list 28,262 theorems and definitions.  No script failed for a
+reason of its own; those that failed at first had run out of memory.  The
+longest are `integration` (389 s) and `real_topology`, the largest
+(25,000 lines), which needed up to 4.3 GB before the code of a large file
+was compiled in pieces.
+
+
 ## What is not done
 
-- Theories beyond `bossLib`: words, reals, finite maps, strings and the
-  rest of `src/`, and the examples.  Nothing in them is known to fail; they
-  have not been tried.
-- HOL4's own regression tests (`selftest.sml`) and the kernels other than
-  the standard one.
+- The examples, and the parts of `src/` not named above.
+- HOL4's own regression tests (`selftest.sml`), and the kernels other than
+  the standard one.  `prove_real_assumsTheory` needs one of these (`otknl`,
+  for `Thm.delete_proof`); Holmake does not make it with the standard kernel
+  either.
 - The interactive `hol`, with its printer of theorems at the prompt.
-- Loading theories in parallel, as Holmake does.
 - The generated theories are not compared with those that Poly/ML makes.
   The proofs are checked by the same kernel code, so that an error in
   cl-sml, not in a proof, is what such a comparison could find.

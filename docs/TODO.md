@@ -73,9 +73,6 @@
     `#[a, b]`, `withtype` in signatures, `where S = T` for structures.  Not
     there: or-patterns in `val`.  Nothing
     checks that the alternatives of an or-pattern bind the same variables.
-  - Known gap: in a functor's body, a structure declared by `let` that
-    opens the functor's argument does not see its members ("unbound
-    variable" when run).
   - Remaining, in priority order:
     1. Performance of the slow programs above (boxed reals in closures'
        arguments and results).
@@ -89,7 +86,8 @@
     (`scripts/hol4`, [HOL4.md](HOL4.md)).  `scripts/test-hol` is the quick
     check: the 170 files up to the kernel, with their own shims
     (`t/testdata/hol-shims/`), and checks that build types, terms and a
-    theorem.  Next: the theories after `bossLib`.
+    theorem.  The theories after `bossLib`, up to real analysis and
+    probability, are proved too.  Next: `selftest.sml` and the examples.
   - [ ] Loaders for MLB and CM files, which nearly every other program needs
     ([SURVEY.md](SURVEY.md) lists 49, with what they need and an order).
 - [ ] Replace shallow module handling with explicit module/signature

@@ -1792,6 +1792,42 @@ val () = print \"not reached\\n\"" stream)
                         (cl-sml:load-sml-file path :package "SML.PIECES")
                       (cl-sml::sml-raised-exception () nil)))))))))
 
+(test structures-in-expressions-of-functors-open-the-argument
+  (is (string= (lines "124 13 104 210" "20 17 130 27 102 104 105 12" "17" "17")
+               (run-sml "functor F (X : sig type t val x : t val f : t -> int datatype d = C of int | D exception E of int structure U : sig val u : int end end) = struct
+  fun go () = let structure S = struct open X val y = f x fun h (C n) = n | h D = 0 end in S.y + S.h (S.C 4) + S.f S.x + S.U.u end
+  fun go2 () = let structure S = X in S.f S.x + (case S.C 3 of S.C n => n | S.D => 0) end
+  fun go3 () = let open X structure S = struct open X.U val z = u + 1 end in (raise E 3) handle X.E n => n + S.z end
+  fun go4 () = let structure S = struct structure T = X open T.U end in S.u + S.T.U.u + S.T.f S.T.x end
+end
+structure G = F (struct type t = int val x = 5 fun f n = n * 2 datatype d = C of int | D exception E of int structure U = struct val u = 100 end end)
+val () = print (String.concatWith \" \" (map Int.toString [G.go (), G.go2 (), G.go3 (), G.go4 ()]) ^ \"\\n\")
+structure X = struct val x = \"wrong\" fun f _ = \"bad\" val other = 1 structure U = struct val u = \"no\" end end
+functor Id (Y : sig val x : int val z : int end) = struct val r = Y.x * 10 + Y.z end
+functor F (X : sig type t val x : t val f : t -> int datatype d = C of int * int | D | N of int exception E of int structure U : sig val u : int structure V : sig val v : int end end end) = struct
+  fun a () = let structure S = struct val x = 7 open X val z = f x end in S.f S.x + S.z end
+  fun b () = let structure S = struct open X fun x () = 7 end in S.x () + S.f X.x end
+  fun c () = let structure S = struct open X val x = 3 val z = U.u end structure R = Id (S) in R.r end
+  fun d () = let structure S = struct local open X in val q = f x datatype e = datatype d end end
+    fun k (S.C (m, n)) = m * n | k S.D = 0 | k (S.N n) = n in S.q + k (S.C (3, 4)) + k (S.N 5) + k S.D end
+  fun e () = let structure S = struct structure W = struct open X.U end structure Q = W end open S in W.u + Q.V.v + S.W.V.v end
+  fun g n = let structure S : sig val h : int -> int structure U : sig val u : int end end = struct open X fun h 0 = n | h m = h (m - 1) + 1 end in S.h 3 + S.U.u end
+  fun i () = let structure S = struct open X end in (raise S.E 6) handle X.E n => n end + (let structure S = struct open X end in (raise X.E 6) handle S.E n => n end)
+end
+structure G = F (struct type t = int val x = 5 fun f n = n * 2 datatype d = C of int * int | D | N of int exception E of int structure U = struct val u = 100 structure V = struct val v = 1 end end end)
+val () = print (String.concatWith \" \" (map Int.toString [G.a (), G.b (), G.c (), G.d (), G.e (), G.g 1, G.g 2, G.i ()]) ^ \"\\n\")
+functor F (X : sig datatype d = C of int * int | D | N of int end) = struct
+  fun d () = let structure S = struct datatype e = datatype X.d end fun k (S.C (m, n)) = m * n | k S.D = 0 | k (S.N n) = n in k (S.C (3, 4)) + k (S.N 5) + k S.D end
+end
+structure G = F (struct datatype d = C of int * int | D | N of int end)
+val () = print (Int.toString (G.d ()) ^ \"\\n\")
+functor F (X : sig datatype d = C of int * int | D | N of int end) = struct
+  fun d () = let structure S = struct datatype e = datatype X.d fun k (C (m, n)) = m * n | k D = 0 | k (N n) = n end in S.k (S.C (3, 4)) + S.k (S.N 5) + S.k S.D end
+end
+structure G = F (struct datatype d = C of int * int | D | N of int end)
+val () = print (Int.toString (G.d ()) ^ \"\\n\")
+"))))
+
 (test rebound-basis-names-in-later-units
   ;; Names whose basis binding the compiler knows are not special.
   (let ((definitions "structure Int = struct open Int fun toString (_ : int) = \"mine\" end
