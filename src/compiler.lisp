@@ -460,9 +460,9 @@ FTYPE).  NIL emits no type declarations, for comparison; the environment
 variable CL_SML_TYPE_DECLARATIONS=0 sets it so when cl-sml is loaded.")
 
 (defvar *ir-flatten-curried* nil
-  "True while the worker of a curried top-level function is compiled: its
-term, a chain of one-parameter :fn nodes, becomes one :fn of all of them
-(IR-COMPILE-TERM).")
+  "The number of parameters of the curried top-level function whose worker
+is compiled, else NIL: that many of its term's one-parameter :fn nodes
+become one :fn (IR-COMPILE-TERM).")
 
 (defvar *sml-tupled-worker-max-clauses* 16
   "The most clauses a tuple-taking function compiled with a worker may
@@ -2646,7 +2646,7 @@ NOTE-CURRIED-FUN-WORKER) is a global function of all its parameters."
   (destructuring-bind (worker . arity) (get cell 'sml-curried-worker)
     (let* ((lambda-form (let ((*sml-binding-symbol-env*
                                 (acons (second ast) cell *sml-binding-symbol-env*))
-                              (*ir-flatten-curried* t))
+                              (*ir-flatten-curried* arity))
                           (compile-fn-clauses (third ast) local-exceptions (second ast)
                                               (acons (second ast) cell lexical-env))))
            (args (loop repeat arity collect (gensym "ARG"))))

@@ -3641,7 +3641,7 @@ fields."
       (if (and template
                (or (= (length (third template)) (length args))
                    (and (get cell 'sml-curried-worker)
-                        (= (ir-curried-depth template) (length args)))))
+                        (>= (ir-curried-depth template) (length args)))))
           (ir-with-type (ir-simplify-node (ir-beta-curried
                                            (ir-specialize-types (ir-instantiate template)
                                                                 args (ir-type node))
@@ -4001,13 +4001,16 @@ is in scope."
     (when (and *sml-ir-log* (or *sml-ir-program* (not (ir-trivial-term-p lowered))))
       (push (cons lowered simplified) (car *sml-ir-log*)))
     (let ((*ir-emit-scope* (lexical-environment-symbols lexical-env)))
-      (ir-emit (if flatten (ir-flatten-curried simplified) simplified)))))
+      (ir-emit (if flatten (ir-flatten-curried simplified flatten) simplified)))))
 
-(defun ir-flatten-curried (fn)
-  "The chain of one-parameter :fn nodes FN as one :fn of all the parameters
-(the worker of a curried top-level function, NOTE-CURRIED-FUN-WORKER)."
+(defun ir-flatten-curried (fn arity)
+  "The first ARITY of the chain of one-parameter :fn nodes FN as one :fn of
+all their parameters (the worker of a curried top-level function,
+NOTE-CURRIED-FUN-WORKER).  The chain is longer when the function's body
+simplifies to a function."
   (let ((params nil) (node fn))
-    (loop while (and (eq (ir-kind node) :fn) (= (length (third node)) 1))
+    (loop repeat arity
+          while (and (eq (ir-kind node) :fn) (= (length (third node)) 1))
           do (push (first (third node)) params)
              (setf node (fourth node)))
     ;; Its name marks it for IR-FN-PARAMETER-TYPES.

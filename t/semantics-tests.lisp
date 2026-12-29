@@ -1514,3 +1514,17 @@ val _ = print (Bool.toString (up > id 1.0 / id 3.0) ^ \" \"
                (run-sml "val _ = List.app (fn x => print (String.concatWith \" \"
   (map (fn f => Real.toString (f x)) [Real.realFloor, Real.realCeil, Real.realTrunc, Real.realRound])
   ^ \"\\n\")) [~0.4, 0.4, ~0.0, ~2.5, 1E300, Real.negInf]"))))
+
+(test curried-functions-that-return-local-functions
+  ;; A body that simplifies to a function adds no parameters to the worker.
+  (is (string= (lines "36" "xvariant") (run-sml "fun f x = fn y => x + y : int;
+fun g x = if x > 0 then (fn y => x + y : int) else (fn y => 0);
+fun h x y = let val z = x + y : int in fn w => z * w end;
+fun k x y = let fun go w = x + y + w : int in go end;
+val _ = print (Int.toString (f 1 2 + g 1 2 + h 1 2 3 + k 1 2 3 + foldl (fn (a, b) => a + b) 0 (map (k 1 2) [1,2]) + (f 1 o f 2) 3) ^ \"\\n\");
+fun gen P caller =
+  let fun vary vlist (SOME n) = if P n then SOME (n ^ caller) else hd vlist
+        | vary _ _ = raise Fail caller
+  in vary end;
+val variant = gen (fn s => size s > 0) \"variant\";
+val _ = print (valOf (variant [SOME \"x\"] (SOME \"x\")) ^ \"\\n\");"))))
