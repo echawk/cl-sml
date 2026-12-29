@@ -1828,6 +1828,12 @@ structure G = F (struct datatype d = C of int * int | D | N of int end)
 val () = print (Int.toString (G.d ()) ^ \"\\n\")
 "))))
 
+(test programs-that-exit-delete-their-compiled-code
+  (uiop:with-temporary-file (:pathname artifact :keep t)
+    (let ((cl-sml::*sml-artifacts* (list artifact)))
+      (cl-sml::delete-sml-artifacts))
+    (is (not (probe-file artifact)))))
+
 (test rebound-basis-names-in-later-units
   ;; Names whose basis binding the compiler knows are not special.
   (let ((definitions "structure Int = struct open Int fun toString (_ : int) = \"mine\" end

@@ -3234,8 +3234,17 @@ directory joined with its name."
       (uiop:delete-empty-directory dir)))
   (sml-unit))
 
+(defvar *sml-artifacts* nil
+  "The temporary files of the programs being loaded (EXECUTE-SML-ARTIFACT).")
+
+(defun delete-sml-artifacts ()
+  (loop while *sml-artifacts*
+        do (uiop:delete-file-if-exists (pop *sml-artifacts*))))
+
 (defun sml-os-process-terminate (status)
   "OS.Process.terminate, which leaves buffered output unwritten."
+  ;; The program may be one that LOAD-SML-FILE is still loading.
+  (ignore-errors (delete-sml-artifacts))
   (uiop:quit (if (integerp status) status 0) nil))
 
 (defvar *sml-exit-actions* nil

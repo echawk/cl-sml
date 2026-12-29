@@ -457,10 +457,12 @@ what has run can be forgotten."
                        CL-SML:*SHOW-LISP-COMPILER-OUTPUT* to see why)~;~]"
                       source-pathname *show-lisp-compiler-output*))
              (setf compiled-artifact output))
+           (delete-file artifact)
            (with-sml-phase (:load)
              ;; The program runs with the float traps masked, so that its
              ;; functions need not mask them (WITH-SML-IEEE-FLOATS).
-             (with-sml-ieee-floats (load compiled-artifact))))
+             (let ((*sml-artifacts* (cons compiled-artifact *sml-artifacts*)))
+               (with-sml-ieee-floats (load compiled-artifact)))))
       (when (and compiled-artifact (probe-file compiled-artifact))
         (delete-file compiled-artifact))
       (when (probe-file artifact)
