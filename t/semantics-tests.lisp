@@ -1800,3 +1800,107 @@ val _ = OS.FileSys.rename {old = \"sub\", new = \"s2\"};
 val _ = print (Bool.toString (OS.FileSys.access (\"s2/b\", [])) ^ \"\\n\");
 val _ = OS.FileSys.rename {old = \"nope\", new = \"s2/x\"} handle OS.SysErr (m, _) => print (m ^ \"\\n\");
 val _ = (OS.FileSys.remove \"s2/b\"; OS.FileSys.rmDir \"s2\"; OS.FileSys.chDir back; OS.FileSys.rmDir d);"))))
+
+;;; The rest of the Basis
+
+(test strings-from-c-text
+  (is (string= (lines "\"\""
+                      "\"a\\nAgAA2\\^Zend?'\""
+                      "NONE"
+                      "\"ab\""
+                      "\"a\\\"b\""
+                      "\"\\\\x\""
+                      "\"tab\""
+                      "NONE"
+                      "\"x\""
+                      "\"ab\\nAc\""
+                      "xy2"
+                      "\"\\t\"")
+               (run-sml
+   "fun show NONE = \"NONE\" | show (SOME s) = \"\\\"\" ^ String.toString s ^ \"\\\"\";
+val _ = app (fn s => print (show (String.fromCString s) ^ \"\\n\")) [\"\", \"a\\\\n\\\\x41g\\\\101\\\\1012\\\\^Zend\\\\?\\\\'\", \"\\\\q\", \"ab\\\\q\", \"a\\\"b\", \"\\\\\\\\x\", \"tab\\tx\", \"\\\\\", \"x\\\\\"];
+val _ = print (case StringCvt.scanString String.scan \"ab\\\\n\\\\065\\\\   \\\\c\\nrest\" of s => show s ^ \"\\n\");
+val _ = print (case String.scan List.getItem (explode \"xy\\001z\") of SOME (s, r) => s ^ Int.toString (length r) ^ \"\\n\" | NONE => \"NONE\\n\");
+val _ = print (show (Text.String.fromCString \"\\\\t\") ^ \"\\n\");"))))
+
+(test readers-and-writers
+  ;; PrimIO, and StreamIO's streams on readers and writers of the program's or
+  ;; taken from files.
+  (is (string= (lines "pre hello\\n|world\\n|true"
+                      "0"
+                      "abc,def,ghi,jk,x,closed"
+                      "log StreamIO.output"
+                      "zz,closed"
+                      "29"
+                      "truetrue"
+                      "5"
+                      "34"
+                      "9"
+                      "line 14"
+                      "two\\nline three\\nfour\\n0"
+                      "one8 34 26"
+                      "\\nline two\\nline three\\nfour\\n"
+                      "taken"
+                      "3"
+                      "31"
+                      "badinputno"
+                      "no positions"
+                      "blocks"
+                      "blocks"
+                      "nn2-nn-"
+                      "true")
+               (run-sml
+   "fun p s = print (s ^ \"\\n\");
+structure S = TextIO.StreamIO;
+val rd = TextPrimIO.openVector \"hello\\nworld\\n\";
+val f = S.mkInstream (rd, \"pre \");
+val (l, f') = valOf (S.inputLine f); val (rest, f2) = S.inputAll f';
+val _ = p (String.toString l ^ \"|\" ^ String.toString rest ^ \"|\" ^ Bool.toString (S.endOfStream f2));
+val log = ref [] : string list ref;
+val wr = TextPrimIO.WR {name = \"log\", chunkSize = 8, writeVec = SOME (fn s => let val n = Int.min (3, CharVectorSlice.length s) in log := CharVectorSlice.vector (CharVectorSlice.subslice (s, 0, SOME n)) :: !log; n end),
+ writeArr = NONE, writeVecNB = NONE, writeArrNB = NONE, block = NONE, canOutput = NONE, getPos = NONE, setPos = NONE, endPos = NONE, verifyPos = NONE, close = fn () => log := \"closed\" :: !log, ioDesc = NONE};
+val out = S.mkOutstream (wr, IO.BLOCK_BUF);
+val _ = (S.output (out, \"abcde\"); p (Int.toString (length (!log))); S.output1 (out, #\"f\"); S.output (out, \"ghijk\"); S.output (out, \"x\"); S.closeOut out; S.closeOut out);
+val _ = p (String.concatWith \",\" (rev (!log)));
+val _ = S.output (out, \"y\") handle IO.Io {cause = IO.ClosedStream, name, function} => p (name ^ \" \" ^ function);
+val ios = TextIO.mkOutstream (S.mkOutstream (wr, IO.NO_BUF)); val _ = (log := []; TextIO.output (ios, \"zz\"); TextIO.closeOut ios); val _ = p (String.concatWith \",\" (rev (!log)));
+(* files *)
+val n = OS.FileSys.tmpName (); val o1 = TextIO.openOut n; val _ = TextIO.output (o1, \"line one\\nline two\\nline three\\n\");
+val pos = TextIO.getPosOut o1; val _ = p (Position.toString (S.filePosOut pos));
+val (TextPrimIO.WR w, mode) = S.getWriter (TextIO.getOutstream o1); val _ = p (Bool.toString (#name w = n) ^ Bool.toString (mode = IO.BLOCK_BUF));
+val _ = p (Int.toString (valOf (#writeArr w) (CharArraySlice.full (CharArray.fromList (explode \"four\\n\"))))); val _ = p (Position.toString (valOf (#getPos w) ())); val _ = #close w ();
+val i1 = TextIO.openIn n; val l1 = TextIO.inputLine i1; val g = TextIO.getInstream i1; val _ = p (Position.toString (S.filePosIn g)); val (x, g2) = S.inputN (g, 5); val _ = p (x ^ Position.toString (S.filePosIn g2));
+val (TextPrimIO.RD r, buffered) = S.getReader g2; val _ = p (String.toString buffered ^ Int.toString (size (valOf (#readVec r) 10)));
+val _ = valOf (#setPos r) (Position.fromInt 5); val _ = p (valOf (#readVec r) 3 ^ Position.toString (valOf (#getPos r) ()) ^ \" \" ^ Position.toString (valOf (#endPos r) ()) ^ \" \" ^ Int.toString (valOf (#avail r ())));
+val h = S.mkInstream (TextPrimIO.RD r, \"\"); val _ = p (String.toString (#1 (S.inputAll h))); val _ = S.closeIn h;
+val _ = (S.getReader g2; ()) handle IO.Io {cause = IO.ClosedStream, ...} => p \"taken\";
+val bi = BinIO.openIn n; val bs = BinIO.getInstream bi; val (_, bs) = BinIO.StreamIO.inputN (bs, 3); val _ = p (Position.toString (BinIO.StreamIO.filePosIn bs)); val (BinPrimIO.RD br, v) = BinIO.StreamIO.getReader bs; val _ = p (Int.toString (Word8Vector.length v)); val _ = #close br ();
+val _ = OS.FileSys.remove n;
+val bad = S.mkInstream (TextPrimIO.RD {name = \"bad\", chunkSize = 1, readVec = SOME (fn _ => raise Fail \"no\"), readArr = NONE, readVecNB = NONE, readArrNB = NONE, block = NONE, canInput = NONE, avail = fn () => NONE, getPos = NONE, setPos = NONE, endPos = NONE, verifyPos = NONE, close = fn () => (), ioDesc = NONE}, \"ok\");
+val (a, bad') = S.input bad; val _ = p (a ^ (S.input bad'; \"?\") handle IO.Io {name, function, cause = Fail m} => name ^ function ^ m);
+val _ = (S.filePosIn bad; ()) handle IO.Io {cause = IO.RandomAccessNotSupported, ...} => p \"no positions\";
+val TextPrimIO.RD a = TextPrimIO.augmentReader (TextPrimIO.RD {name = \"nb\", chunkSize = 1, readVec = NONE, readArr = NONE, readVecNB = SOME (let val c = ref 0 in fn n => (c := !c + 1; if !c mod 2 = 1 then NONE else SOME (CharVector.tabulate (n, fn _ => #\"n\"))) end), readArrNB = NONE, block = SOME (fn () => p \"blocks\"), canInput = NONE, avail = fn () => NONE, getPos = NONE, setPos = NONE, endPos = NONE, verifyPos = NONE, close = fn () => (), ioDesc = NONE});
+val arr = CharArray.array (4, #\"-\"); val _ = p (valOf (#readVec a) 2 ^ Int.toString (valOf (#readArr a) (CharArraySlice.slice (arr, 1, SOME 2))) ^ CharArray.vector arr);
+val _ = p (Bool.toString (S.endOfStream (S.mkInstream (TextPrimIO.nullRd (), \"\"))));"))))
+
+(test monomorphic-sequences
+  (is (string= (lines "63"
+                      "false true false"
+                      "6.0"
+                      "10.02"
+                      "2"
+                      "1.564FF"
+                      "cdactruefalse"
+                      "1"
+                      "2")
+               (run-sml
+   "fun p s = print (s ^ \"\\n\");
+val v = IntVector.fromList [3,1,2]; val _ = p (Int.toString (IntVector.foldl op+ 0 v) ^ Int.toString (Vector.sub (v, 0)));
+val a = BoolArray.array (3, false); val _ = BoolArray.update (a, 1, true); val _ = p (String.concatWith \" \" (BoolArray.foldr (fn (b, l) => Bool.toString b :: l) [] a));
+val s = RealArraySlice.slice (RealArray.tabulate (5, fn i => Real.fromInt i / 2.0), 1, SOME 3); val _ = RealArraySlice.modify (fn x => x + 1.0) s; val _ = p (Real.toString (RealArraySlice.foldl op+ 0.0 s));
+val m = RealArray2.tabulate Array2.RowMajor (2, 2, fn (i, j) => Real.fromInt (10*i + j)); val _ = p (Real.toString (RealArray2.sub (m, 1, 0)) ^ Int.toString (RealVector.length (RealArray2.row (m, 0))));
+val w = Word32Vector.tabulate (3, Word32.fromInt); val _ = p (Word32.toString (Word32Vector.sub (w, 2)));
+val ws = Word64ArraySlice.full (Word64Array.fromList [0w1, 0w2]); val _ = Word64ArraySlice.copyVec {src = Word64VectorSlice.full (Word64Vector.fromList [0w9]), dst = Word64Array.array (3, 0w0), di = 1};
+val _ = p (Real64.toString 1.5 ^ Int.toString (valOf FixedInt.precision) ^ LargeWord.toString (LargeWordArray.sub (LargeWordArray.array (1, 0wxFF), 0)));
+val c = CharArray2.fromList [explode \"ab\", explode \"cd\"]; val _ = p (CharArray2.row (c, 1) ^ CharArray2.column (c, 0) ^ Bool.toString (c = c) ^ Bool.toString (m = RealArray2.array (0, 0, 1.0)));
+val _ = Array2.app Array2.RowMajor (fn x => p (Int.toString x)) (Array2.fromList [[1],[2]]);"))))

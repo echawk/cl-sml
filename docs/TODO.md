@@ -58,8 +58,8 @@
   - Remaining, in priority order:
     1. Performance of the slow programs above (boxed reals in closures'
        arguments and results).
-    2. Optional Basis structures (Posix subset, WideChar/WideString) if
-       programs need them.
+    2. Optional Basis structures (Posix subset, Unix, WideChar/WideString)
+       if programs need them.
     3. A word as wide as int (63 bits) to match other compilers.
   - [x] Core tuples, unit, patterns, records, exceptions, local declarations,
     type annotations/metadata, file loading, package namespaces, and REPL.
@@ -110,13 +110,17 @@
     (tests `basis-edge-cases`, `math-edge-cases`,
     `closed-and-failing-streams`, `file-system-errors-and-names`).
     `TextIO.StreamIO` and `BinIO.StreamIO` are in `src/streams.lisp`.
-    Known gaps in required structures: `TextPrimIO` and `BinPrimIO`, and
-    what `StreamIO` needs them for (readers, writers and file positions
-    of their own); `IEEEReal.setRoundingMode` has only `TO_NEAREST`
-    outside SBCL.
+    `IEEEReal.setRoundingMode` has only `TO_NEAREST` outside SBCL.
+  - Compared name by name with the signatures in MLton's sources,
+    2026-12-29: the required structures are complete.  Optional ones that
+    are missing: `Posix`, `Unix`, `Windows`, the sockets and network
+    databases, `Wide*`, `Real32*`, the odd sizes of `Int<N>` and `Word<N>`,
+    and the functors `StreamIO` and `ImperativeIO`.
   - Since 2026-12-29: `LargeWord` is `Word64` and `SysWord` too;
     `PackWord<N>{Big,Little}` and `PackReal{Big,Little}`; all of `OS`
-    (`OS.IO` has the structure but nothing to poll); characters are the 256
+    (`OS.IO` has the structure but nothing to poll); `PrimIO`, readers and
+    writers; `BoolVector`, `IntArraySlice`, `RealArray2` and so on for nine
+    types; characters are the 256
     of the Definition, and text files are read and written as bytes.
 - [x] Emit inspectable Common Lisp from expressions, declarations, and files.
 - [x] Show the Lisp generated for a binding after it was compiled

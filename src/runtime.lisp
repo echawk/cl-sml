@@ -2250,7 +2250,7 @@ when the file cannot be opened."
 (defun sml-text-io-close-out (stream)
   (let ((cell (sml-stream-cell stream)))
     (cond (cell
-           (sml-close-stream (sml-out-host (sml-out-cell-out cell)) "TextIO.closeOut"))
+           (sml-out-close (sml-out-cell-out cell) "TextIO.closeOut"))
           (t
            (sml-close-stream (sml-text-io-stream stream) "TextIO.closeOut")))))
 
@@ -2496,8 +2496,9 @@ end."
 
 (defun sml-bin-io-close-out (out)
   (let ((cell (sml-stream-cell out)))
-    (sml-close-stream (if cell (sml-out-host (sml-out-cell-out cell)) out)
-                      "BinIO.closeOut")))
+    (if cell
+        (sml-out-close (sml-out-cell-out cell) "BinIO.closeOut")
+        (sml-close-stream out "BinIO.closeOut"))))
 
 (defun sml-bin-io-flush-out (out)
   (let ((cell (sml-stream-cell out)))

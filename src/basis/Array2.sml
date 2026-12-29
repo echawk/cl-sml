@@ -6,7 +6,7 @@
  * dimensions.
  *)
 
-structure Array2 :> ARRAY2 =
+structure Array2Rep =
 struct
   type 'a array = {data : 'a Array.array, nrows : int, ncols : int}
   type 'a region = {base : 'a array, row : int, col : int,
@@ -125,3 +125,5 @@ struct
                               | nil => ())
       end
 end;
+
+structure Array2 :> ARRAY2 where type traversal = Array2Rep.traversal = Array2Rep;

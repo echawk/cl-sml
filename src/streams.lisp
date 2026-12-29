@@ -16,19 +16,33 @@
 (defstruct sml-in-source
   "READ returns the next buffer (empty at the end), CLOSE closes the host
 stream, READY tells whether READ would not block.  STREAM is the host
-stream, or a standard stream as SML-TEXT-IO-STREAM knows it."
-  stream read close ready empty (closed nil))
+stream, or a standard stream as SML-TEXT-IO-STREAM knows it, or NIL when the
+stream reads from a PrimIO reader of the program's, READER.  POSITION returns
+the position of the next buffer, or NIL.  A CLOSED stream gives no more:
+closeIn has closed it or getReader has taken its reader."
+  stream read close ready empty (closed nil) (reader nil)
+  (name "<instream>") (position (constantly nil)) (rest nil))
 
 (defun sml-current-host (stream)
   "The host stream of STREAM now: that of a standard stream is what Lisp's
 variable holds at the time, which a REPL or a caller may rebind."
   (if (keywordp stream) (sml-text-io-stream stream) stream))
 
-(defstruct sml-in-buffer source data (next nil))
+;; POSITION is that of the first of the elements DATA, when it is known.
+(defstruct sml-in-buffer source data (next nil) (position nil))
 
 (defstruct (sml-in (:constructor make-sml-in (buffer index))) buffer index)
 
-(defstruct sml-out stream (mode :block) textual)
+;; SINK stands for the host stream when the stream writes to a PrimIO writer.
+(defstruct sml-out stream (mode :block) textual (sink nil))
+
+(defstruct sml-out-sink
+  "WRITE takes a vector of elements, CLOSE nothing.  POSITION returns the
+position in the file, or NIL, and SET-POSITION takes one.  PENDING holds the
+vectors not written yet, the last first, of SIZE elements in all; CHUNK-SIZE
+is how many are held back."
+  writer name write close position set-position chunk-size
+  (pending nil) (size 0) (closed nil))
 
 (defun sml-out-host (out)
   (sml-current-host (sml-out-stream out)))
@@ -96,6 +110,11 @@ STANDARD: see SML-READ-TEXT-CHAR."
       (sml-host-file-p stream)
       (listen stream)))
 
+(defun sml-host-position (stream)
+  "Where the file STREAM is read or written next, or NIL for other streams."
+  (and (typep stream 'file-stream) (open-stream-p stream)
+       (ignore-errors (file-position stream))))
+
 (defun sml-host-in (stream)
   "A StreamIO stream of what the host stream of the TextIO or BinIO input
 STREAM has yet to give."
@@ -103,6 +122,11 @@ STREAM has yet to give."
    (if (sml-bin-instream-p stream)
        (make-sml-in-source
         :stream (sml-bin-instream-stream stream) :empty (vector)
+        :name (sml-stream-name (sml-bin-instream-stream stream))
+        :position (lambda ()
+                    (let ((position (sml-host-position (sml-bin-instream-stream stream))))
+                      (and position
+                           (if (sml-bin-instream-pending stream) (1- position) position))))
         :read (lambda () (sml-bin-chunk stream))
         :ready (lambda () (or (sml-bin-instream-pending stream)
                               (sml-host-ready-p (sml-bin-instream-stream stream))))
@@ -111,6 +135,8 @@ STREAM has yet to give."
        (flet ((host () (sml-text-io-stream stream)))
          (make-sml-in-source
           :stream stream :empty ""
+          :name (sml-stream-name (host))
+          :position (lambda () (and (not (keywordp stream)) (sml-host-position (host))))
           :read (lambda () (sml-text-chunk (host) (keywordp stream)))
           :ready (lambda () (sml-host-ready-p (host)))
           :close (lambda (function) (sml-close-stream (host) function)))))))
@@ -126,6 +152,8 @@ STREAM has yet to give."
                      (setf (sml-in-buffer-next buffer)
                            (make-sml-in-buffer
                             :source source
+                            :position (and (not (sml-in-source-closed source))
+                                           (funcall (sml-in-source-position source)))
                             :data (if (sml-in-source-closed source)
                                       (sml-in-source-empty source)
                                       (with-sml-stream-errors (host function)
@@ -310,10 +338,53 @@ second is the stream CELL then holds."
     (sml-unit)))
 
 (defun sml-out-flush (out function)
-  (sml-flush-stream (sml-out-host out) function))
+  (if (sml-out-sink out)
+      (progn (sml-sink-flush (sml-out-sink out) function) (sml-unit))
+      (sml-flush-stream (sml-out-host out) function)))
+
+(defun sml-check-sink-open (sink function)
+  (when (sml-out-sink-closed sink)
+    (sml-raise-io function (sml-out-sink-name sink) "closed stream" "IO.ClosedStream")))
+
+(defun sml-sink-flush (sink function)
+  (sml-check-sink-open sink function)
+  (when (sml-out-sink-pending sink)
+    (let ((data (sml-in-append (reverse (sml-out-sink-pending sink))
+                               (first (sml-out-sink-pending sink)))))
+      (setf (sml-out-sink-pending sink) nil
+            (sml-out-sink-size sink) 0)
+      (funcall (sml-out-sink-write sink) data))))
+
+(defun sml-sink-write (out data function)
+  "Write DATA, a vector of elements or one element, to OUT's sink."
+  (let ((sink (sml-out-sink out))
+        (data (cond ((characterp data) (string data))
+                    ((integerp data) (vector data))
+                    (t data))))
+    (sml-check-sink-open sink function)
+    (when (plusp (length data))
+      (push data (sml-out-sink-pending sink))
+      (incf (sml-out-sink-size sink) (length data))
+      (when (ecase (sml-out-mode out)
+              (:none t)
+              (:line (or (not (sml-out-textual out)) (find #\Newline (the string data))))
+              (:block (>= (sml-out-sink-size sink) (sml-out-sink-chunk-size sink))))
+        (sml-sink-flush sink function)))))
+
+(defun sml-out-close (out function)
+  (let ((sink (sml-out-sink out)))
+    (cond ((null sink) (sml-close-stream (sml-out-host out) function))
+          ((sml-out-sink-closed sink))
+          (t (sml-sink-flush sink function)
+             (setf (sml-out-sink-closed sink) t)
+             (funcall (sml-out-sink-close sink) (sml-unit)))))
+  (sml-unit))
 
 (defun sml-out-write (out data function)
   "Write DATA, a vector of elements or one element, to OUT."
+  (when (sml-out-sink out)
+    (sml-sink-write out data function)
+    (return-from sml-out-write (sml-unit)))
   (let ((host (sml-out-host out)))
     (with-sml-output (host function)
       (if (sml-out-textual out)
@@ -330,25 +401,139 @@ second is the stream CELL then holds."
   (sml-unit))
 
 (defun sml-out-get-position (out function)
-  "getPosOut: IO.Io, with cause IO.RandomAccessNotSupported, when the host
-stream has no positions."
-  (let ((host (sml-out-host out)))
-    (sml-check-out-stream-open host function)
+  "getPosOut: IO.Io, with cause IO.RandomAccessNotSupported, when the stream
+has no positions."
+  (let* ((sink (sml-out-sink out))
+         (host (and (not sink) (sml-out-host out))))
+    (unless sink (sml-check-out-stream-open host function))
     (sml-out-flush out function)
     (make-sml-out-position
-     out (or (and (typep host 'file-stream) (ignore-errors (file-position host)))
-             (sml-raise-io function (sml-stream-name host) "no random access"
-                           "IO.RandomAccessNotSupported")))))
+     out (or (if sink (funcall (sml-out-sink-position sink)) (sml-host-position host))
+             (sml-raise-io function (if sink (sml-out-sink-name sink) (sml-stream-name host))
+                           "no random access" "IO.RandomAccessNotSupported")))))
 
 (defun sml-out-set-position (position function)
   "setPosOut: the stream of POSITION, which writes there next."
   (let* ((out (sml-out-position-out position))
-         (host (sml-out-host out)))
-    (sml-check-out-stream-open host function)
+         (place (sml-out-position-position position))
+         (sink (sml-out-sink out))
+         (host (and (not sink) (sml-out-host out))))
+    (unless sink (sml-check-out-stream-open host function))
     (sml-out-flush out function)
-    (with-sml-stream-errors (host function)
-      (file-position host (sml-out-position-position position)))
+    (if sink
+        (funcall (sml-out-sink-set-position sink) place)
+        (with-sml-stream-errors (host function) (file-position host place)))
     out))
+
+;;; PrimIO's readers and writers.  The SML side (src/basis/PrimStreams.sml)
+;;; takes them apart into functions, and makes those of the host's streams
+;;; from the primitives here.  A position that is not known is ~1 there.
+
+(defun sml-known-position (position)
+  (and (integerp position) (not (minusp position)) position))
+
+(defun sml-in-from-reader (tuple)
+  "mkInstream: (reader, name, read, ready, close, position, first elements)."
+  (destructuring-bind (reader name read ready close position data) (sml-tuple->list tuple)
+    (let* ((unit (sml-unit))
+           (source (make-sml-in-source
+                    :reader (sml-some-value reader) :name name
+                    :empty (subseq data 0 0)
+                    :read (lambda () (funcall read unit))
+                    :ready (lambda () (funcall ready unit))
+                    :close (lambda (function) (declare (ignore function)) (funcall close unit))
+                    :position (lambda () (sml-known-position (funcall position unit)))))
+           (here (funcall (sml-in-source-position source))))
+      (if (zerop (length data))
+          (sml-in-start source)
+          (make-sml-in (make-sml-in-buffer
+                        :source source :data data
+                        :position (and here (- here (length data))))
+                       0)))))
+
+(defun sml-in-take-reader (in)
+  "getReader: SOME of the reader IN was made from, or NONE for a stream of
+the host's, and the elements read but not yet taken from IN."
+  (let ((source (sml-in-buffer-source (sml-in-buffer in))))
+    (when (sml-in-source-closed source)
+      (sml-raise-io "StreamIO.getReader" (sml-in-source-name source) "closed stream"
+                    "IO.ClosedStream"))
+    (setf (sml-in-source-closed source) t)
+    (let ((pieces (loop for buffer = (sml-in-buffer in) then (sml-in-buffer-next buffer)
+                        while buffer
+                        collect (sml-in-buffer-data buffer))))
+      (setf (first pieces) (subseq (first pieces)
+                                   (min (sml-in-index in) (length (first pieces)))))
+      (sml-tuple (or (sml-in-source-reader source) (sml-none-value))
+                 (sml-in-append pieces (sml-in-source-empty source))))))
+
+(defun sml-in-raw-read (in count)
+  "At most COUNT elements from the host stream of IN, whose reader has been
+taken."
+  (let* ((source (sml-in-buffer-source (sml-in-buffer in)))
+         (data (or (shiftf (sml-in-source-rest source) nil)
+                   (let ((host (sml-current-host (sml-in-source-stream source))))
+                     (with-sml-stream-errors (host "readVec")
+                       (funcall (sml-in-source-read source)))))))
+    (if (<= (length data) count)
+        data
+        (progn (setf (sml-in-source-rest source) (subseq data count))
+               (subseq data 0 count)))))
+
+(defun sml-in-raw-position (in)
+  (let* ((source (sml-in-buffer-source (sml-in-buffer in)))
+         (position (funcall (sml-in-source-position source))))
+    (if position (- position (length (sml-in-source-rest source))) -1)))
+
+(defun sml-in-raw-set-position (in position)
+  (let ((source (sml-in-buffer-source (sml-in-buffer in))))
+    (setf (sml-in-source-rest source) nil)
+    (file-position (sml-in-source-stream source) position)
+    (sml-unit)))
+
+(defun sml-in-position (in)
+  "filePosIn: where IN's next element is in the file."
+  (let ((buffer (sml-in-buffer in))
+        (index (sml-in-index in)))
+    (loop
+      (let* ((source (sml-in-buffer-source buffer))
+             (length (length (sml-in-buffer-data buffer))))
+        (cond
+          ((and (< index length) (sml-in-buffer-position buffer))
+           (return (+ index (sml-in-buffer-position buffer))))
+          ((and (>= index length) (sml-in-buffer-next buffer))
+           (setf buffer (sml-in-buffer-next buffer) index 0))
+          ((and (>= index length) (not (sml-in-source-closed source))
+                (funcall (sml-in-source-position source)))
+           (return (funcall (sml-in-source-position source))))
+          (t (sml-raise-io "StreamIO.filePosIn" (sml-in-source-name source)
+                           (if (sml-in-source-closed source) "closed stream" "no random access")
+                           (if (sml-in-source-closed source)
+                               "IO.ClosedStream" "IO.RandomAccessNotSupported"))))))))
+
+(defun sml-out-from-writer (tuple textual)
+  "mkOutstream: (writer, name, write, close, position, setPosition, chunk
+size, mode)."
+  (destructuring-bind (writer name write close position set-position chunk-size mode)
+      (sml-tuple->list tuple)
+    (make-sml-out :textual textual :mode (aref #(:none :line :block) mode)
+                  :sink (make-sml-out-sink
+                         :writer writer :name name :write write :close close
+                         :position (lambda ()
+                                     (sml-known-position (funcall position (sml-unit))))
+                         :set-position set-position :chunk-size chunk-size))))
+
+(defun sml-out-take-writer (out)
+  "getWriter: SOME of the writer OUT was made from, or NONE for a stream of
+the host's.  OUT is flushed, and not to be used again."
+  (sml-out-flush out "StreamIO.getWriter")
+  (let ((sink (sml-out-sink out)))
+    (if sink
+        (progn (setf (sml-out-sink-closed sink) t)
+               (sml-some-value (sml-out-sink-writer sink)))
+        (let ((host (sml-out-host out)))
+          (sml-check-out-stream-open host "StreamIO.getWriter")
+          (sml-none-value)))))
 
 (defun sml-stream-result (value in)
   "VALUE and IN as SOME (VALUE, IN), or NONE when VALUE is NIL."
@@ -384,7 +569,50 @@ stream has no positions."
       ("StreamIO.output1" . ,(pair (lambda (out data) (sml-out-write out data "StreamIO.output1"))))
       ("StreamIO.flushOut" . ,(lambda (out) (sml-out-flush out "StreamIO.flushOut")))
       ("StreamIO.closeOut"
-       . ,(lambda (out) (sml-close-stream (sml-out-host out) "StreamIO.closeOut")))
+       . ,(lambda (out) (sml-out-close out "StreamIO.closeOut")))
+      ("StreamIO.fromReader" . ,#'sml-in-from-reader)
+      ("StreamIO.takeReader" . ,#'sml-in-take-reader)
+      ("StreamIO.nameIn"
+       . ,(lambda (in) (sml-in-source-name (sml-in-buffer-source (sml-in-buffer in)))))
+      ("StreamIO.filePosIn" . ,#'sml-in-position)
+      ("StreamIO.rawRead" . ,(pair #'sml-in-raw-read))
+      ("StreamIO.rawReady"
+       . ,(lambda (in)
+            (let ((source (sml-in-buffer-source (sml-in-buffer in))))
+              (and (or (sml-in-source-rest source) (funcall (sml-in-source-ready source))) t))))
+      ("StreamIO.rawCloseIn"
+       . ,(lambda (in)
+            (funcall (sml-in-source-close (sml-in-buffer-source (sml-in-buffer in))) "close")
+            (sml-unit)))
+      ("StreamIO.rawPosIn" . ,#'sml-in-raw-position)
+      ("StreamIO.rawSetPosIn" . ,(pair #'sml-in-raw-set-position))
+      ("StreamIO.rawEndIn"
+       . ,(lambda (in)
+            (or (ignore-errors
+                 (file-length (sml-in-source-stream (sml-in-buffer-source (sml-in-buffer in)))))
+                -1)))
+      ("TextStreamIO.fromWriter" . ,(lambda (tuple) (sml-out-from-writer tuple t)))
+      ("BinStreamIO.fromWriter" . ,(lambda (tuple) (sml-out-from-writer tuple nil)))
+      ("StreamIO.takeWriter" . ,#'sml-out-take-writer)
+      ("StreamIO.nameOut"
+       . ,(lambda (out)
+            (if (sml-out-sink out)
+                (sml-out-sink-name (sml-out-sink out))
+                (sml-stream-name (sml-out-host out)))))
+      ("StreamIO.rawPosOut"
+       . ,(lambda (out)
+            (or (sml-host-position (sml-out-host out)) -1)))
+      ("StreamIO.rawSetPosOut"
+       . ,(pair (lambda (out position)
+                  (finish-output (sml-out-host out))
+                  (file-position (sml-out-host out) position)
+                  (sml-unit))))
+      ("StreamIO.rawEndOut"
+       . ,(lambda (out)
+            (or (ignore-errors (finish-output (sml-out-host out))
+                               (file-length (sml-out-host out)))
+                -1)))
+      ("StreamIO.filePosOut" . ,#'sml-out-position-position)
       ;; 0 is IO.NO_BUF, 1 LINE_BUF, 2 BLOCK_BUF.
       ("StreamIO.setBufferMode"
        . ,(pair (lambda (out mode)

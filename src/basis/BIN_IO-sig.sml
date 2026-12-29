@@ -10,6 +10,9 @@ sig
   structure StreamIO : STREAM_IO
     where type vector = Word8Vector.vector
     where type elem = Word8.word
+    where type reader = BinPrimIO.reader
+    where type writer = BinPrimIO.writer
+    where type pos = BinPrimIO.pos
 
   (* include IMPERATIVE_IO *)
   type vector = StreamIO.vector

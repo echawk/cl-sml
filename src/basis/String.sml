@@ -142,7 +142,31 @@ struct
 
   val fromString = scanString scan
 
-(*
-  val fromCString : String.string -> string option
-*)
+  (* cl-sml: Char.fromCString converts one character, without saying how
+   * much of the string it took. *)
+  fun fromCString s =
+      let
+        val n = size s
+        fun run(p, i, most) =
+            if most = 0 orelse i = n then i else
+            if p(sub(s, i)) then run(p, i + 1, most - 1) else i
+        fun isOctDigit c = Char.contains "01234567" c
+        (* where the character at i, which Char.fromCString took, ends *)
+        fun next i =
+            case sub(s, i) of
+              #"\\" => escape(i, sub(s, i + 1))
+            | _     => i + 1
+        and escape(i, c) =
+            case c of
+              #"x" => run(Char.isHexDigit, i + 2, n)
+            | #"^" => i + 3
+            | _    => if isOctDigit c then run(isOctDigit, i + 1, 3) else i + 2
+        fun loop(i, cs) =
+            if i = n then SOME(implode(List.rev cs)) else
+            case Char.fromCString(extract(s, i, NONE)) of
+              SOME c => loop(next i, c::cs)
+            | NONE   => if i = 0 then NONE else SOME(implode(List.rev cs))
+      in
+        loop(0, [])
+      end
 end;

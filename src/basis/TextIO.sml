@@ -15,6 +15,7 @@ struct
     type instream  = int
     type outstream = int
     type out_pos   = int
+    open TextPrimStreams
 
     val input       = use{b = "StreamIO.input"} : instream -> vector * instream
     val input1      = use{b = "StreamIO.input1"} : instream -> (elem * instream) option

@@ -95,6 +95,9 @@ use "Array2.sml";           (* cl-sml *)
 use "PACK_WORD-sig.sml";    (* cl-sml *)
 use "PackWord.sml";         (* cl-sml: PackWord<N>{Big,Little}, PackReal{Big,Little} *)
 
+use "MONO_ARRAY2-sig.sml";  (* cl-sml *)
+use "MonoSequences.sml";    (* cl-sml: BoolVector, IntArray, ... *)
+
 use "BYTE-sig.sml";
 use "Byte.sml";
 use "TEXT-sig.sml";
@@ -102,16 +105,6 @@ use "Text.sml";
 
 use "IO-sig.sml";
 use "IO.sml";
-(*use "PRIM_IO-sig.sml";*)
-(*use "BinPrimIO.sml";*)
-(*use "TextPrimIO.sml";*)
-use "STREAM_IO-sig.sml";
-use "IMPERATIVE_IO-sig.sml";
-use "TEXT_STREAM_IO-sig.sml";
-use "TEXT_IO-sig.sml";
-use "TextIO.sml";
-use "BIN_IO-sig.sml";
-use "BinIO.sml";
 
 use "TIME-sig.sml";         (* cl-sml *)
 use "Time.sml";             (* cl-sml *)
@@ -130,6 +123,17 @@ use "OS_FileSys.sml";
 use "OS_Process.sml";
 use "OS_IO.sml";            (* cl-sml *)
 use "OS.sml";
+
+use "PRIM_IO-sig.sml";      (* cl-sml *)
+use "PrimIO.sml";           (* cl-sml *)
+use "PrimStreams.sml";      (* cl-sml *)
+use "STREAM_IO-sig.sml";
+use "IMPERATIVE_IO-sig.sml";
+use "TEXT_STREAM_IO-sig.sml";
+use "TEXT_IO-sig.sml";
+use "TextIO.sml";
+use "BIN_IO-sig.sml";
+use "BinIO.sml";
 use "COMMAND_LINE-sig.sml";
 use "CommandLine.sml";
 
