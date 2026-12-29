@@ -1127,9 +1127,26 @@ argument, or NIL when VALUE is not one."
 
 (defun sml-flat-constructed-argument (value)
   "The argument, a tuple, of the flat constructed value VALUE."
+  (declare (simple-vector value))
   (let ((tuple (copy-seq value)))
     (setf (svref tuple 0) (sml-tuple-shape (1- (length value))))
     tuple))
+
+(declaim (inline sml-constructed-with-tag-p sml-constructed-field))
+(defun sml-constructed-with-tag-p (value tag)
+  "Is VALUE built by the constructor with an argument whose tag is TAG?"
+  (if (consp value)
+      (eq (car value) tag)
+      (and (simple-vector-p value)
+           (plusp (length value))
+           (eq (svref value 0) tag))))
+
+(defun sml-constructed-field (value index)
+  "Field INDEX, from 1, of the tuple that is the argument of the constructed
+value VALUE, in either representation."
+  (if (consp value)
+      (svref (cdr value) index)
+      (svref value index)))
 
 (defun sml-constructed-argument (value)
   "The argument of the constructed value VALUE."
@@ -1139,6 +1156,7 @@ argument, or NIL when VALUE is not one."
 
 (defun sml-construct-flat (tag tuple)
   "The flat constructed value of constructor TAG applied to TUPLE."
+  (declare (simple-vector tuple))
   (let ((value (copy-seq tuple)))
     (setf (svref value 0) tag)
     value))

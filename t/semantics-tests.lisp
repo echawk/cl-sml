@@ -1968,3 +1968,39 @@ local datatype p = One of int | Z in structure A = F (datatype p = datatype p va
 val () = print (Int.toString (A.g 1) ^ \"\\n\");
 structure B = let datatype p = One of int | Z in F (datatype p = datatype p val mk = One) end;
 val () = print (Int.toString (B.g 1) ^ \"\\n\");"))))
+
+(test structures-local-to-a-structure
+  ;; What they bring by `open' is bound in the rest of the structure's body.
+  (is (string= (lines "8 4 100 5" "3 2 9")
+               (run-sml
+   "structure N = struct
+  local structure S = struct datatype t = A of int | B exception E structure T = struct val u = 5 end fun f (A n) = n | f B = 0 end in open S structure Z = S end
+  val g = f (A 3) + f B + T.u
+  fun h (A n) = n | h B = 1
+  val k = h B + ((raise E) handle E => 2) + Z.f (Z.A 1)
+  local structure S = struct val f = 100 end in open S end
+  val m = f
+end;
+val () = print (Int.toString N.g ^ \" \" ^ Int.toString N.k ^ \" \" ^ Int.toString N.m ^ \" \" ^ Int.toString N.T.u ^ \"\\n\");
+functor G () = struct
+  local structure S = struct datatype t = A of int | B fun f (A n) = n | f B = 0 end in open S structure Z = S end
+  val g = f (A 3) + f B
+  fun h (A n) = n | h B = 1
+  val k = h B + Z.f (Z.A 1)
+end;
+structure G = G (); val () = print (Int.toString G.g ^ \" \" ^ Int.toString G.k ^ \" \" ^ Int.toString (G.f (G.A 9)) ^ \"\\n\");"))))
+
+(test constructors-of-a-functors-argument
+  ;; Flat (A), boxed (B, W) and nullary ones, of a structure known only when
+  ;; the functor is applied.
+  (is (string= (lines "3 7 0 11 -6")
+               (run-sml
+   "signature T = sig datatype t = A of int * int | B of int | C | W of int * int -> int end;
+functor F (structure T : T) = struct
+  fun f (T.A (x, y)) = x + y | f (T.B n) = n | f T.C = 0 | f (T.W g) = g (5, 6)
+  fun swap (T.A p) = (case p of (x, y) => T.A (y, x)) | swap t = t
+  fun diff t = case swap t of T.A (x, y) => x - y | _ => 0
+end;
+structure T = struct datatype t = A of int * int | B of int | C | W of int * int -> int end;
+structure R = F (structure T = T);
+val () = print (String.concatWith \" \" (map (Int.toString o R.f) [T.A (1, 2), T.B 7, T.C, T.W op +]) ^ \" -\" ^ Int.toString (R.diff (T.A (3, 9))) ^ \"\\n\");"))))

@@ -1145,7 +1145,7 @@ bind around the node.  A hoisted case action takes the ones it uses.")
         (:unknown-repr `(guard1 ,it (eq (sml-constructed-tag ,it) ',data)
                                 (sml-constructed-argument ,it) ,(ir-emit-pattern payload)))
         (:variable `(guard1 ,it (eq (sml-constructed-tag ,it)
-                                    (sml-constructor-value-tag ,data))
+                                    ,(constructor-value-tag-form data))
                             (sml-constructed-argument ,it) ,(ir-emit-pattern payload)))
         ;; The value may be a nullary constructor (a symbol) of the same
         ;; datatype, so test for a cons rather than assert one.
@@ -1441,15 +1441,22 @@ matched against FORM."
   (ecase (ir-kind pattern)
     (:p-tuple (loop for subpattern in (third pattern)
                     for i from 1
-                    collect (list i `(svref ,form ,i) subpattern)))
+                    collect (list i (dt-field-form form i) subpattern)))
     (:p-record (mapcar (lambda (field)
-                         (list (first field) `(svref ,form ,(first field)) (third field)))
+                         (list (first field) (dt-field-form form (first field)) (third field)))
                        (fourth pattern)))
     (:p-record-lookup (mapcar (lambda (field)
                                 (list (first field) `(sml-record-field ,form ,(first field))
                                       (second field)))
                               (third pattern)))
     (:p-ref (list (list :ref `(svref ,form 1) (third pattern))))))
+
+(defun dt-field-form (form index)
+  "The field INDEX of the tuple or record FORM."
+  (if (and (consp form) (eq (first form) 'sml-constructed-argument))
+      ;; Without making the tuple.
+      `(sml-constructed-field ,(second form) ,index)
+      `(svref ,form ,index)))
 
 (defun dt-static-key (pattern)
   "The key of a constant or of a constructor whose tag is known, or NIL."
@@ -1664,8 +1671,8 @@ whose tag is not known at compile time (see IR-EMIT-CONSTRUCTOR-PATTERN)."
           (:value-eql `(eql ,value (symbol-value ',data)))
           (:tag-p `(sml-constructor-tag-p ,value ',data))
           (:functor-tag `(and (consp ,value) (eq (car ,value) ,data)))
-          (:unknown-repr `(eq (sml-constructed-tag ,value) ',data))
-          (:variable `(eq (sml-constructed-tag ,value) (sml-constructor-value-tag ,data)))
+          (:unknown-repr `(sml-constructed-with-tag-p ,value ',data))
+          (:variable `(sml-constructed-with-tag-p ,value ,(constructor-value-tag-form data)))
           (:runtime `(let ((tag (sml-constructed-tag ,value)))
                        (and tag (sml-constructor-tag-p tag ',data))))))))
 

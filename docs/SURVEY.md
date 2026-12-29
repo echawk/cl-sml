@@ -56,13 +56,17 @@ else was tried.
 | Program | Files | Result |
 |---|--:|---|
 | twelf | 338 | passes its regression list (`TEST/regression.txt`): 29 configurations, each checked twice |
+| celf | 204 | passes its regression list (`tests/sources.test`): all 61 files, from under a second to two minutes (`cml.clf`) |
+| metis 2.4 | 1 | its test program prints the expected 926 lines (`test/result.ok`), but for 8 percentages from random models |
+| opentheory | 1 | its test program prints the expected 593 lines; the tool makes a package repository and installs six theories |
 | qcheck | 154 | its tests run; those of `Int<N>`, `Bool` and `Char` pass.  `String/from-to`, `String/invalid` and `Date/from-to` fail because they expect what the Basis Library does not say (`fromString` stops at a character it cannot read; `Date.toString` writes days as `04`) |
 | smlfmt | 1,993 | formats a small file as it should |
+| wpp, ml-mukanren | 4, 1 | the examples in the sources give the results the comments say |
 | initool, smlpkg | 3, 22 | run; one command of initool tried |
 | parcom | 198 | its three examples give the expected results |
 | cmlib | 190 | loads |
 | sml-typed-abts | 217 | loads (its `example` needs a structure that is not in the repository) |
-| celf, mixml, miniprl, cmtool, interactive-lp, sequents, smackage | 14 to 239 | load; the last four with cmlib's current version |
+| mixml, miniprl, cmtool, interactive-lp, sequents, smackage | 14 to 239 | load; the last four with cmlib's current version |
 | TaPL-SML (nine programs), hm, commandry, aplcompile, apltail, sml-lib's `algo` | 2 to 53 | load |
 
 What stops the others, as far as looked into:
@@ -72,8 +76,13 @@ What stops the others, as far as looked into:
 - **SML/NJ's compiler as a library**: MLPolyR, athena, smlformat.
 - **files that are not in the repository**: interim, cluttex, timl, urweb,
   tiger, seqmod.  sml-cidre's CM file is out of date.
-- **not looked into yet**: sml-redprl, ponyo, modern-compiler, metis,
-  opentheory, wpp, ml-mukanren (no build file), and the compilers.
+- **not looked into yet**: sml-redprl, ponyo, modern-compiler, and the
+  compilers.
+
+metis and opentheory have a Makefile that joins their sources with a script,
+`mlpp`.  Each has a file for Poly/ML, `PortablePolyml.sml`, in which
+`PolyML.pointerEq` has to be `ClSml.pointerEq`.  wpp expects a type `word8` at
+top level, as Moscow ML has it.
 
 ## The programs
 
@@ -87,7 +96,7 @@ that only one compiler uses.
 |---|--:|---|---|---|---|
 | [ml-mukanren](https://github.com/chrisamaphone/ml-mukanren) | 85 | miniKanren in 85 lines | none |  |  |
 | [hm](https://github.com/jozefg/hm) | 235 | Hindley-Milner type inference | CM |  |  |
-| [wpp](https://github.com/kfl/wpp) | 323 | weakest preconditions for a small language | none |  |  |
+| [wpp](https://github.com/kfl/wpp) | 323 | pretty printer after Wadler | none |  |  |
 | [aplcompile](https://github.com/melsman/aplcompile) | 587 | APL to C | MLB smlpkg |  |  |
 | [initool](https://github.com/dbohdan/initool) | 780 | edits INI files from the shell | MLB |  |  |
 | [commandry](https://github.com/PerplexSystems/commandry) | 818 | command-line argument parsing | MLB |  |  |

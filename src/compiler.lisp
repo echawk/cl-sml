@@ -594,6 +594,14 @@ fields, whose argument must match PAYLOAD, a pattern AST."
                  (sml-flat-constructed-argument ,it)
                  ,(compile-pat payload local-exceptions lexical-env)))))
 
+(defun flat-construction-form (tag payload arity)
+  "The value with the tag TAG, a form, and the argument PAYLOAD, a variable,
+of a constructor whose arity (SML-CONSTRUCTOR-ARITY) is ARITY."
+  (cond ((= arity 0) `(cons ,tag ,payload))
+        ((<= arity 8)
+         `(vector ,tag ,@(loop for i from 1 to arity collect `(svref ,payload ,i))))
+        (t `(sml-construct-flat ,tag ,payload))))
+
 (defun compile-constructor-application (symbol arg local-exceptions lexical-env)
   "The value of constructor SYMBOL (a tag) applied to the expression ARG,
 or NIL when the representation of its values is not known."
@@ -752,7 +760,7 @@ one, else the parser's (the :STATUS of a :pat-ctor node), or NIL."
     (:datatype-replication (mapcar #'cdr (replicated-constructors dec)))
     (:exception (list (second dec)))
     (:exception-alias (list (second dec)))
-    (:local (declarations-bound-names (third dec)))
+    (:local (declarations-bound-names (list dec)))
     (otherwise nil)))
 
 (defun split-sml-module-names (names)
@@ -791,6 +799,9 @@ separated by blanks."
           members))
 
 (defun declarations-bound-names (decs &optional local-structures)
+  "The names DECS bind, members of structures by their long names.  The
+second value is LOCAL-STRUCTURES, an alist of structures and their members,
+with the structures of DECS before it."
   (let ((members nil)
         (structures local-structures))
     (dolist (dec decs)
@@ -827,9 +838,15 @@ separated by blanks."
                  (append (qualify-structure-member-names
                           (second dec) structure-members)
                          members))))
+        (:local
+         (let ((inner (nth-value 1 (declarations-bound-names (second dec) structures))))
+           (multiple-value-bind (names all) (declarations-bound-names (third dec) inner)
+             (setf members (append names members)
+                   structures (append (ldiff all inner) structures)))))
         (otherwise
          (setf members (append (declaration-direct-bound-names dec) members)))))
-    (remove-duplicates (nreverse members) :test #'string=)))
+    (values (remove-duplicates (nreverse members) :test #'string=)
+            structures)))
 
 (defun compile-structure-alias-form (structure-name member-name)
   (let ((source (sml-visible-symbol member-name))
@@ -2090,7 +2107,7 @@ Otherwise the fields are found by label (SML-RECORD-REF)."
                       (let ((it (gensym "CTOR-VALUE")))
                         `(guard1 ,it
                                  (eq (sml-constructed-tag ,it)
-                                     (sml-constructor-value-tag ,ctor))
+                                     ,(constructor-value-tag-form ctor))
                                  (sml-constructed-argument ,it) ,payload)))
                      (t
                        ;; Not resolvable now (e.g. a member of a functor
@@ -2855,9 +2872,9 @@ calls it with the fields of its argument."
 	                            `(progn
                                        ,@(constructor-arity-forms cname (datatype-constructor-flat-arity c))
 	                               (defun ,cname (payload)
-                                         ,(if (> (datatype-constructor-flat-arity c) 0)
-                                              `(sml-construct-flat ',keyword payload)
-                                              `(cons ',keyword payload)))
+                                         ,(flat-construction-form
+                                           `',keyword 'payload
+                                           (datatype-constructor-flat-arity c)))
 	                               (defparameter ,cname #',cname)
 	                               (register-sml-constructor ',cname)
 	                               ,(compile-type-registration-form
@@ -3026,6 +3043,20 @@ of the instance being built.")
   (table (make-hash-table :test #'equal))
   (order nil))
 
+(defvar *functor-scope-tags* nil
+  "While a functor body is compiled: a table from the variables of members
+of structures known by their value to T or, once the body matches against
+the member as a constructor, to the variable that holds its tag.")
+
+(defun constructor-value-tag-form (variable)
+  "A form for the tag of the constructor that VARIABLE holds."
+  (let ((tag (and *functor-scope-tags* (gethash variable *functor-scope-tags*))))
+    (cond ((null tag) `(sml-constructor-value-tag ,variable))
+          ((eq tag t)
+           (setf (gethash variable *functor-scope-tags*)
+                 (make-symbol (format nil "~A-TAG" variable))))
+          (t tag))))
+
 (defun note-functor-scope-variable (variable)
   (when *functor-scope-variables*
     (setf (gethash variable *functor-scope-variables*) t))
@@ -3035,14 +3066,21 @@ of the instance being built.")
   (or (gethash name (functor-value-table value))
       (let ((variable (note-functor-scope-variable (make-symbol name))))
         (push name (functor-value-order value))
+        (when *functor-scope-tags*
+          (setf (gethash variable *functor-scope-tags*) t))
         (setf (gethash name (functor-value-table value)) variable))))
 
 (defun functor-value-bindings (value)
-  "LET* bindings of the members of VALUE that the body refers to."
+  "LET* bindings of the members of VALUE that the body refers to, and of the
+tags of those that it matches against."
   (loop for name in (reverse (functor-value-order value))
-        collect `(,(gethash name (functor-value-table value))
+        for variable = (gethash name (functor-value-table value))
+        for tag = (and *functor-scope-tags* (gethash variable *functor-scope-tags*))
+        collect `(,variable
                   (sml-structure-member-or-unresolved
-                   ,(functor-value-variable value) ,name))))
+                   ,(functor-value-variable value) ,name))
+        when (and tag (not (eq tag t)))
+          collect `(,tag (sml-constructor-value-tag ,variable))))
 
 (defun functor-value-known-members (value path)
   "The names, relative to substructure PATH, of the members of VALUE known
@@ -3644,7 +3682,7 @@ returns, and its members are bound when the body refers to them."
             (let ((variable (functor-value-member-variable value (first spec))))
               (push (cons variable (second spec)) *functor-scope-types*)
               (when (third spec)
-                (push (cons variable `(sml-constructor-value-tag ,variable))
+                (push (cons variable (constructor-value-tag-form variable))
                       *functor-scope-constructors*))))
           (let ((body (funcall continuation
                                (functor-scope-bind-structure scope name
@@ -3707,6 +3745,7 @@ its argument to the value of the structure it builds (see above)."
          (*functor-scope-exceptions* nil)
          (*functor-scope-types* nil)
          (*functor-scope-variables* (make-hash-table :test #'eq))
+         (*functor-scope-tags* (make-hash-table :test #'eq))
          (*functor-scope-instance-name* instance-name)
          (specs nil))
     (multiple-value-bind (env exceptions structures)
@@ -3912,7 +3951,7 @@ structure S's members are bound under its own name."
     (:local
      (mapcar (lambda (name)
                (cons name (current-binding-symbol name)))
-             (declarations-bound-names (third dec))))
+             (declarations-bound-names (list dec) *sml-local-structure-members*)))
     (otherwise
      (mapcar (lambda (name)
                (cons name (current-binding-symbol name)))
@@ -3937,7 +3976,8 @@ structure S's members are bound under its own name."
                (when (and canonical (not (substructure-member-p member)))
                  (push (cons member canonical) bindings))))))))
     (:local
-     (mapcan #'declaration-constructor-symbol-bindings (third dec)))
+     (with-structure-scope ((declarations-structure-scope (second dec)))
+       (mapcan #'declaration-constructor-symbol-bindings (third dec))))
     (otherwise
      nil)))
 
