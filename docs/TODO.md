@@ -52,6 +52,9 @@
     no longer shares `k` between calls.  Exceptions are fresh per
     evaluation; datatype constructors and the members a functor instance
     binds only at run time are still global (same tags each time).
+  - Known gap: in a functor's body, a structure declared by `let` that
+    opens the functor's argument does not see its members ("unbound
+    variable" when run).
   - Remaining, in priority order:
     1. Performance of the slow programs above (boxed reals in closures'
        arguments and results).
@@ -61,15 +64,13 @@
   - [x] Core tuples, unit, patterns, records, exceptions, local declarations,
     type annotations/metadata, file loading, package namespaces, and REPL.
   - [x] Load all files in `hamlet/basis/all.sml` and `hamlet/hamlet.sml`.
-  - [ ] Load and run representative programs from `HOL/`.  `scripts/test-hol`
-    loads 170 portableML, Holmake hfs, prekernel, src/0 and src/thm
-    sources (with shims in `t/testdata/hol-shims/`), checked by the native
-    checker (`t/hol-corpus.lisp`): everything up to the kernel, Lib, Count,
-    Dep, Tag, Lexis, Context, KernelTypes, Type, Term, Net, Compute and Thm
-    (std-thm), and runs checks that build types, terms and a theorem
-    (`REFL`).  Next: `src/thm/Overlay.sml`, then `src/1` onwards.
-    - Not attempted: HOLsexp_parser (ML-Yacc output), SHA1 (SHA1_ML),
-      holpathdb (TOML), tools-poly Help/Mosml/quse (Poly/ML specific).
+  - [x] Load HOL4 (`HOL/`) up to `bossLib`, proving its theories
+    (`scripts/hol4`, [HOL4.md](HOL4.md)).  `scripts/test-hol` is the quick
+    check: the 170 files up to the kernel, with their own shims
+    (`t/testdata/hol-shims/`), and checks that build types, terms and a
+    theorem.  Next: the theories after `bossLib`.
+  - [ ] Loaders for MLB and CM files, which nearly every other program needs
+    ([SURVEY.md](SURVEY.md) lists 49, with what they need and an order).
 - [ ] Replace shallow module handling with explicit module/signature
   elaboration; retain CL packages as the external namespace substrate.
   With the HaMLet checker, structure members and constructor/variable
@@ -112,8 +113,11 @@
     Known gaps in required structures: `TextPrimIO` and `BinPrimIO`, and
     what `StreamIO` needs them for (readers, writers and file positions
     of their own); `IEEEReal.setRoundingMode` has only `TO_NEAREST`
-    outside SBCL; `OS.FileSys.setTime` raises `SysErr` and `access`
-    ignores the modes.
+    outside SBCL.
+  - Since 2026-12-29: `LargeWord` is `Word64` and `SysWord` too;
+    `PackWord<N>{Big,Little}` and `PackReal{Big,Little}`; all of `OS`
+    (`OS.IO` has the structure but nothing to poll); characters are the 256
+    of the Definition, and text files are read and written as bytes.
 - [x] Emit inspectable Common Lisp from expressions, declarations, and files.
 - [x] Show the Lisp generated for a binding after it was compiled
   (`sml-lisp-source`, `show-sml-lisp`; REPL `:lisp`), for a phrase without

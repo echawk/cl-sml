@@ -1,0 +1,112 @@
+# Standard ML programs to run
+
+What open-source Standard ML there is on GitHub that cl-sml could run,
+looked over on 2026-12-29: 49 repositories, from 85 lines to 427,000.  They
+come from a search for the larger or better known repositories in the
+language; it is not a list of everything.  None of these is in this
+repository.
+
+The programs that cl-sml runs already are elsewhere: HOL4 ([HOL4.md](HOL4.md)),
+HaMLet (`hamlet/`), and 119 benchmark and test programs from the MLton and
+LunarML collections (`t/realworld/`).
+
+## What they need
+
+- **A build file reader.**  Most programs come with a CM file (SML/NJ's
+  Compilation Manager), an MLB file (MLton, the ML Kit), or both.  cl-sml
+  has only `use` and `load-sml-file`, so it needs a loader for MLB files
+  (load in the order given, `local`, `open`, `basis`) and one for CM files,
+  which leave the order to the compiler.  This is the first thing to add:
+  nearly every program here needs it.
+- **ml-lex and ml-yacc.**  About 20 programs have grammars.  HOL's copies of
+  both tools run in cl-sml and make HOL's own lexers and parser, so the
+  tools are there; the loaders have to call them.
+- **`Posix`, `Unix`, `OS.IO`, sockets.**  The larger programs mention them,
+  often in one file only (starting a process, a time stamp).  cl-sml has
+  no `Posix` or `Unix` structure yet, and no sockets.
+- **`PrimIO`, `TextPrimIO`, `BinPrimIO`.**  cmlib, the ML Kit and MLton's
+  sources.  Required by the Basis Library, and missing.
+- **Extensions of the language.**  Vector expressions `#[...]` (Successor
+  ML, SML/NJ, MLton) in eleven programs, `callcc` (SML/NJ, MLton) in
+  eight, foreign functions in the largest.  cl-sml has none of them in
+  its standard mode; the first is a small change to the parser.
+- **One compiler only.**  Isabelle and CakeML's proofs need Poly/ML and its
+  threads; quantomatic is written for it too.  Large programs usually hide
+  the compiler behind one structure with a version for each (metis,
+  opentheory, HOL4), and such a file for cl-sml is a few dozen lines.
+
+## The order to try them
+
+1. **Small programs with an MLB or CM file:** initool, wpp, parcom, smlpkg,
+   hm, ml-mukanren, commandry.  They test the loaders and little else.
+2. **Libraries that others build on:** qcheck, cmlib (needs `PrimIO`),
+   sml-typed-abts.
+3. **metis**, 28,000 lines.  An older version already runs as part of
+   HOL4, it has its own tests, and it takes long enough to measure speed.
+4. **Programs with ml-lex and ml-yacc:** tiger, TaPL-SML, MLPolyR, mixml.
+5. **Logical frameworks:** twelf and celf.  Large, with many examples to
+   check against, and in use.
+6. **Proof assistants:** JonPRL, sml-redprl, athena.
+7. **opentheory**, which is close to HOL4's own proof format.
+8. **Compilers:** the ML Kit and MLton itself, compiled by cl-sml.  A long
+   way off, and the strongest test of conformance there is.
+
+## The programs
+
+Lines are those of SML files outside test, documentation and benchmark
+directories.  *Particular* lists tools, extensions and compiler-specific
+structures that the text mentions, *Basis* the less common structures of the
+Basis Library.  Both come from a search of the text and can include a file
+that only one compiler uses.
+
+| Program | Lines | What it is | Build | Particular | Basis |
+|---|--:|---|---|---|---|
+| [ml-mukanren](https://github.com/chrisamaphone/ml-mukanren) | 85 | miniKanren in 85 lines | none |  |  |
+| [hm](https://github.com/jozefg/hm) | 235 | Hindley-Milner type inference | CM |  |  |
+| [wpp](https://github.com/kfl/wpp) | 323 | weakest preconditions for a small language | none |  |  |
+| [aplcompile](https://github.com/melsman/aplcompile) | 587 | APL to C | MLB smlpkg |  |  |
+| [initool](https://github.com/dbohdan/initool) | 780 | edits INI files from the shell | MLB |  |  |
+| [commandry](https://github.com/PerplexSystems/commandry) | 818 | command-line argument parsing | MLB |  |  |
+| [sequents](https://github.com/ayberkt/sequents) | 878 | sequent calculus prover | CM | lex, yacc, SMLofNJ |  |
+| [parcom](https://github.com/standardml/parcom) | 1,090 | parser combinators | CM MLB |  |  |
+| [qcheck](https://github.com/league/qcheck) | 1,770 | property-based tests | CM MLB |  | Date |
+| [sml-typed-abts](https://github.com/RedPRL/sml-typed-abts) | 1,822 | abstract binding trees | CM MLB | lex, yacc |  |
+| [interim](https://github.com/eudoxia0/interim) | 2,153 | compiler for a small systems language | CM MLB | Compiler |  |
+| [smlpkg](https://github.com/diku-dk/smlpkg) | 2,164 | package manager | MLB |  | Date |
+| [smackage](https://github.com/standardml/smackage) | 2,398 | package manager | CM MLB | use, CM, SMLofNJ, PolyML | Posix |
+| [smlformat](https://github.com/jluningp/smlformat) | 2,444 | code formatter | CM | `#[...]` |  |
+| [miniprl](https://github.com/jozefg/miniprl) | 2,565 | proof refinement logic | CM |  |  |
+| [TaPL-SML](https://github.com/Elderry/TaPL-SML) | 2,807 | the checkers of Pierce's book | CM |  |  |
+| [seqmod](https://github.com/elpinal/seqmod) | 2,943 | module calculus, type checker | MLB |  |  |
+| [cluttex](https://github.com/minoki/cluttex) | 3,518 | TeX build tool | MLB | `#[...]` | PackWord32Little |
+| [bright-ml](https://github.com/elpinal/bright-ml) | 5,218 | ML with first-class modules | none | quotations |  |
+| [tiger](https://github.com/sunchao/tiger) | 5,591 | Appel's Tiger compiler, finished | CM | lex, yacc |  |
+| [modern-compiler-implementation-ml](https://github.com/prikhi/modern-compiler-implementation-ml) | 5,703 | Appel's Tiger compiler, exercises | CM | lex, yacc, quotations |  |
+| [abbot](https://github.com/robsimmons/abbot) | 7,151 | generates abstract syntax modules | CM | lex, yacc |  |
+| [MLPolyR](https://github.com/owo-lang/MLPolyR) | 7,989 | compiler with polymorphic records and cases | CM | lex, yacc, CM |  |
+| [interactive-lp](https://github.com/chrisamaphone/interactive-lp) | 8,011 | Ceptre, linear logic programming | CM MLB | CM |  |
+| [JonPRL](https://github.com/jonsterling/JonPRL) | 8,572 | proof assistant in the style of Nuprl | CM MLB | `#[...]`, Meta, CM, SMLofNJ |  |
+| [apltail](https://github.com/melsman/apltail) | 10,050 | APL to typed array code | MLB smlpkg | Unsafe |  |
+| [mixml](https://github.com/rossberg/mixml) | 10,456 | mixin modules on ML, interpreter | CM | lex, yacc, `#[...]`, CM, SMLofNJ | Date |
+| [cmtool](https://github.com/kcrary/cmtool) | 10,853 | lexer and parser generators | CM MLB | CM, SMLofNJ |  |
+| [celf](https://github.com/clf/celf) | 11,505 | concurrent logical framework | CM MLB | lex, yacc, CM, SMLofNJ | Timer |
+| [sml-redprl](https://github.com/RedPRL/sml-redprl) | 11,719 | proof assistant for cubical type theory | CM MLB | lex, yacc, CM, SMLofNJ |  |
+| [cmlib](https://github.com/standardml/cmlib) | 18,861 | data structures and I/O library | CM MLB | callcc, MLton, SMLofNJ | BinPrimIO, PackWord32Big, PackWord32Little, PrimIO, TextPrimIO, Word64 |
+| [smlfmt](https://github.com/shwestrick/smlfmt) | 19,357 | code formatter | CM MLB | MLton | Posix |
+| [metis](https://github.com/gilith/metis) | 28,027 | first-order prover (also inside HOL4 and Isabelle) | none | use, MLton, Mosml, PolyML | Date, Timer |
+| [ponyo](https://github.com/eatonphil/ponyo) | 32,015 | library, formatter and package tool | MLB | ffi, use, Foreign, Thread, PolyML, MLton | INetSock, NetHostDB, Posix, Socket, Word64 |
+| [timl](https://github.com/mit-plv/timl) | 36,546 | ML with time complexity in types | CM MLB | callcc, ffi, lex, yacc, SMLofNJ, CM, Compiler |  |
+| [sml-lib](https://github.com/robsimmons/sml-lib) | 50,905 | a large personal library | CM MLB | ffi, `#[...]`, MLton, Unsafe, SMLofNJ | CharArray, Date, Int16, PackWord32Little, Posix, TextPrimIO and more |
+| [mltonlib](https://github.com/MLton/mltonlib) | 55,627 | MLton's library collection | CM MLB | callcc, ffi, lex, yacc, `#[...]`, MLton, FixedInt, CML, Unsafe, Thread, SMLofNJ, CM | Array2, CharArray, Date, GenericSock, IEEEReal, INetSock and more |
+| [opentheory](https://github.com/gilith/opentheory) | 61,273 | tools for proof packages | none | MLton, Mosml, PolyML | Date, Timer |
+| [urweb](https://github.com/urweb/urweb) | 62,030 | compiler for web applications | CM MLB | ffi, lex, yacc, CM, Compiler, MLton, Thread | Date, Posix, Socket, Unix, UnixSock |
+| [athena](https://github.com/AthenaFoundation/athena) | 62,412 | interactive proof language | CM MLB | ffi, lex, yacc, quotations, Unsafe, Thread, MLton, CM, SMLofNJ | CharArray, INetSock, Int8, Posix, Socket |
+| [manticore](https://github.com/ManticoreProject/manticore) | 66,362 | compiler for parallel ML | CM MLB | ffi, lex, yacc, `#[...]`, CM, SMLofNJ | Date, IEEEReal, Posix, Unix, Word64 |
+| [twelf](https://github.com/standardml/twelf) | 81,216 | logical framework | CM MLB | callcc, ffi, lex, yacc, `#[...]`, SMLofNJ, MLton, CM | Array2, CharArray, INetSock, Posix, Socket, Timer |
+| [mosml](https://github.com/kfl/mosml) | 86,226 | Moscow ML: compiler in SML, run time in C | MLB | ffi, lex, yacc, quotations, use, `#[...]`, Mosml, Compiler | CharArray, Date, Socket, Unix |
+| [sml-cidre](https://github.com/rowandavies/sml-cidre) | 109,976 | refinement type checker on the ML Kit | CM MLB | callcc, ffi, lex, yacc, CM, SMLofNJ, Unsafe, Compiler | Array2, BinPrimIO, CharArray, Date, IEEEReal, NetHostDB and more |
+| [quantomatic](https://github.com/zxcalc/quantomatic) | 122,192 | diagrammatic proof assistant | none | callcc, ffi, use, PolyML, Thread, SML90, RunCall, SMLofNJ, CM | BinPrimIO, CharArray, INetSock, NetHostDB, Posix, Socket and more |
+| [mlkit](https://github.com/melsman/mlkit) | 211,932 | SML compiler with regions | CM MLB smlpkg | ffi, lex, yacc, quotations, use, SMLofNJ | Array2, BinPrimIO, CharArray, Date, IEEEReal, INetSock and more |
+| [TILT](https://github.com/RobertHarper/TILT-Compiler) | 235,668 | type-directed SML compiler | CM | callcc, ffi, lex, yacc, quotations, use, `#[...]`, Compiler, SMLofNJ, CM | Array2, BinPrimIO, CharArray, Date, IEEEReal, Posix and more |
+| [mlton](https://github.com/MLton/mlton) | 250,809 | whole-program SML compiler | CM MLB | callcc, ffi, lex, yacc, `#[...]`, MLton, CML, Thread, Unsafe, FixedInt, CM, SMLofNJ | Array2, BinPrimIO, CharArray, Date, GenericSock, IEEEReal and more |
+| [mlworks](https://github.com/Ravenbrook/mlworks) | 427,364 | commercial SML system | none | ffi, lex, yacc, use, Compiler, SMLofNJ | Array2, BinPrimIO, CharArray, Date, GenericSock, IEEEReal and more |

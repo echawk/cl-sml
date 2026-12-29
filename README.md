@@ -157,7 +157,9 @@ blocks.  Turn the syntax on for the rest of a file with
 ## Tests
 
 `./test.sh` runs the fiveam suites in `t/` (set `LISP=ecl` or `LISP=abcl`
-to use another implementation).  `scripts/test-hol` checks a HOL corpus.
+to use another implementation).  `scripts/test-hol` checks a HOL corpus, and
+`scripts/hol4` loads HOL4 up to `bossLib`, proving its theories
+([docs/HOL4.md](docs/HOL4.md)).
 
 ## Seeing the generated Lisp
 

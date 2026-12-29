@@ -1,0 +1,37 @@
+#!/bin/sh
+# scripts/hol4 [--core FILE] [MODULE...]
+#
+# Load HOL4 (the submodule HOL/) into cl-sml and prove the theories that the
+# MODULEs need (default: bossLib, what `hol' starts with, and then the
+# theory t/hol/smokeScript.sml).  With --core, save the image: start it with
+# `sbcl --core FILE'.  SBCL only: it needs fork and 8 GB of address space.
+# See docs/HOL4.md.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+export XDG_CACHE_HOME="${CL_SML_CACHE_HOME:-$ROOT/.cache}"
+[ -f HOL/tools/mllex/mllex.sml ] || {
+    echo "HOL/ is empty: run  git submodule update --init HOL" >&2
+    exit 1
+}
+
+CORE=nil
+if [ "${1:-}" = "--core" ]; then CORE="\"$2\""; shift 2; fi
+NAMES=
+for name in "${@:-bossLib}"; do NAMES="$NAMES \"$name\""; done
+[ $# -gt 0 ] || NAMES="$NAMES \"smokeTheory\""
+
+exec "${SBCL:-sbcl}" --dynamic-space-size 8GB --control-stack-size 1GB \
+    --noinform --non-interactive \
+    --eval '(load "~/.sbclrc")' \
+    --eval "(push #p\"$ROOT/\" asdf:*central-registry*)" \
+    --eval '(asdf:load-system :cl-sml)' \
+    --load t/hol/holbuild.lisp \
+    --eval "(handler-bind ((warning #'muffle-warning))
+              (handler-case (cl-sml-hol:load-hol '($NAMES))
+                (error (condition)
+                  (format *error-output* \"HOL4 failure: ~A~%\" condition)
+                  (uiop:quit 1))))" \
+    --eval '(format t "HOL4 is loaded: ~{~A~^ ~}~%" '"'($NAMES))" \
+    --eval "(when $CORE (sb-ext:save-lisp-and-die $CORE))"
