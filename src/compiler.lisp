@@ -3095,7 +3095,8 @@ calls it with the fields of its argument."
 
 (defvar *functor-scope-constructors* nil
   "While a functor body is compiled: the variable holding a datatype
-constructor -> a form for the tag of its values.")
+constructor -> a form for the tag of its values, which are conses (TAG .
+ARGUMENT), or NIL when they may be flat: a datatype declared outside functors.")
 
 (defvar *functor-scope-exceptions* nil
   "While a functor body is compiled: the variable holding an exception
@@ -3166,6 +3167,24 @@ so far."
 
 (defun functor-scope-constructor-tag (variable)
   (and variable (cdr (assoc variable *functor-scope-constructors*))))
+
+(defun functor-scope-constructor-status (variable)
+  "Whether VARIABLE holds a constructor, for the member specs of a functor:
+T when its values are nullary or conses, :FLAT when they may be flat."
+  (let ((entry (assoc variable *functor-scope-constructors*)))
+    (cond ((null entry) nil)
+          ((null (cdr entry)) :flat)
+          (t (and (symbolp (cdr entry)) t)))))
+
+(defun global-constructor-status (symbol)
+  "FUNCTOR-SCOPE-CONSTRUCTOR-STATUS for the package's symbol SYMBOL."
+  (cond ((not (sml-constructor-symbol-p symbol)) nil)
+        ((or (eql (constructor-arity-at-compile-time
+                   (canonical-sml-constructor-symbol symbol))
+                  0)
+             (and (boundp symbol) (not (functionp (symbol-value symbol)))))
+         t)
+        (t :flat)))
 
 (defun functor-scope-variable-type (variable)
   (or (cdr (assoc variable *functor-scope-types*)) :unknown))
@@ -3327,7 +3346,7 @@ NAMES (or FORM when NAMES is :ALL)."
                                ,(resolve-structure-prefix name)))))
 
 (defun functor-scope-member-specs (descriptor &optional (prefix ""))
-  "The (name type constructorp) of the members of the structure DESCRIPTOR
+  "The (name type constructor-status) of the members of the structure DESCRIPTOR
 describes, as far as they are known at compile time, the names qualified by
 PREFIX."
   (remove-duplicates
@@ -3340,10 +3359,8 @@ PREFIX."
                                (or (lookup-sml-binding-type variable) :unknown)
                                (functor-scope-variable-type variable))
                            (if (symbol-package variable)
-                               (and (sml-constructor-symbol-p variable) t)
-                               (and (symbolp (functor-scope-constructor-tag variable))
-                                    (functor-scope-constructor-tag variable)
-                                    t))))
+                               (global-constructor-status variable)
+                               (functor-scope-constructor-status variable))))
        (loop for (name . substructure) in (third descriptor)
              append (functor-scope-member-specs substructure
                                                 (qualify-sml-name prefix name)))
@@ -3361,7 +3378,7 @@ PREFIX."
                           (qualify-sml-name (second descriptor) name))
             collect (list (qualify-sml-name prefix name)
                           (or (lookup-sml-binding-type symbol) :unknown)
-                          (and (sml-constructor-symbol-p symbol) t)))))
+                          (global-constructor-status symbol)))))
    :key #'first :test #'string= :from-end t))
 
 (defun restrict-functor-scope-structure (descriptor names)
@@ -3755,7 +3772,8 @@ returns, and its members are bound when the body refers to them."
             (let ((variable (functor-value-member-variable value (first spec))))
               (push (cons variable (second spec)) *functor-scope-types*)
               (when (third spec)
-                (push (cons variable (constructor-value-tag-form variable))
+                (push (cons variable (and (eq (third spec) t)
+                                          (constructor-value-tag-form variable)))
                       *functor-scope-constructors*))))
           (let ((body (funcall continuation
                                (functor-scope-bind-structure scope name

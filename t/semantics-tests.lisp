@@ -1632,6 +1632,21 @@ open Kern;"
 fun g hash = let open A.D in hash ^ Int.toString deep end;
 val _ = print (f \"a\" ^ g \"b\" ^ \"\\n\");"))))
 
+(test constructors-opened-in-a-functor-from-another-unit
+  ;; RedPRL's RefinerKit: the values of `>>' are flat, unlike those of the
+  ;; constructors that a functor's body declares.
+  (is (string= (lines "okok" "okok")
+               (run-sml
+   "signature SEQ = sig type h datatype jdg = >> of h * int val mk : int -> jdg end
+structure Sequent :> SEQ = struct type h = string datatype jdg = >> of h * int infix >> fun mk n = \"a\" >> n end
+signature SG = sig type t end"
+   "functor Kit (Sig : SG) = struct open Sequent end;
+functor R (Sig : SG) = struct structure Kit = Kit (Sig) open Kit infix 2 >> fun f (_ >> a) = \"ok\" end;
+functor R3 (Sig : SG) = struct structure Kit = R (Sig) open Kit infix 2 >> fun f s = (fn _ >> a => \"ok\") s fun g (h >> n) = h >> (n + 1) end;
+structure X = R (type t = int) structure Z = R3 (type t = int);
+val _ = print (X.f (Sequent.mk 4) ^ Z.f (Z.g (Sequent.mk 4)) ^ \"\\n\");
+val _ = print ((case Z.g (Sequent.mk 4) of Z.>> (_, 5) => \"ok\" | _ => \"bad\") ^ (case Z.g (Sequent.mk 4) of Sequent.>> (_, 5) => \"ok\" | _ => \"bad\") ^ \"\\n\");"))))
+
 (test local-structures-do-not-replace-outer-ones
   ;; HOL's theory scripts: `local structure Parse = struct open Parse ... end in
   ;; ... end'.

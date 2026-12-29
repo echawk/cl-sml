@@ -60,6 +60,7 @@ else was tried.
 | metis 2.4 | 1 | its test program prints the expected 926 lines (`test/result.ok`), but for 8 percentages from random models |
 | opentheory | 1 | its test program prints the expected 593 lines; the tool makes a package repository and installs six theories |
 | JonPRL | 343 | all 14 commands of its `make test` succeed, the longest in 5 s |
+| sml-redprl | 317 | its `run-tests.sh` (57 proof files: 42 to accept, 15 to refuse) runs as expected with cmlib's current version; the slowest file takes 23 s. Loading needs a heap larger than SBCL's 4 GB (9 GB is enough) |
 | qcheck | 154 | its tests run; those of `Int<N>`, `Bool` and `Char` pass.  `String/from-to`, `String/invalid` and `Date/from-to` fail because they expect what the Basis Library does not say (`fromString` stops at a character it cannot read; `Date.toString` writes days as `04`) |
 | smlfmt | 1,993 | formats a small file as it should |
 | wpp, ml-mukanren | 4, 1 | the examples in the sources give the results the comments say |
@@ -78,7 +79,7 @@ What stops the others, as far as looked into:
   tiger, seqmod.  sml-cidre's CM file is out of date.
 - **`INetSock`** and `NetHostDB`: ponyo.  A lexer rule that ml-lex refuses:
   modern-compiler.
-- **not looked into yet**: sml-redprl and the compilers.
+- **not looked into yet**: the compilers.
 
 metis and opentheory have a Makefile that joins their sources with a script,
 `mlpp`.  Each has a file for Poly/ML, `PortablePolyml.sml`, in which

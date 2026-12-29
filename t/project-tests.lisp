@@ -158,3 +158,10 @@ val () = print (Byte.bytesToString (Posix.IO.readVec (fd, 5)) ^ \"\\n\")")
     (let* ((file (merge-pathnames "a.sml" directory))
            (cl-sml::*sml-command-line* (list (uiop:native-namestring file) "x")))
       (is (string= (format nil "42abc5~%val r~%") (run-project file))))))
+
+(test back-trace-library-of-sml-nj
+  ;; RedPRL's frontend.cm names this library where SML/NJ has it.
+  (with-files (directory
+               "a.sml" "val () = BackTrace.monitor (fn () => print \"here\\n\")"
+               "p.cm" "Group is $/basis.cm $smlnj-tdp/back-trace.cm a.sml")
+    (is (string= (format nil "here~%") (run-project (merge-pathnames "p.cm" directory))))))

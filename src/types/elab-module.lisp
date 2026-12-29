@@ -71,9 +71,40 @@ the functor body generates."
     (multiple-value-bind (instance phi ids)
         (match-sig env (make-sig (funsig-tynames funsig) (funsig-env funsig)) node)
       (declare (ignore instance))
-      (let ((phi (renaming (funsig-result-tynames funsig) phi)))
-        (renew-exceptions (realise-env (funsig-result-env funsig) phi)
-                          ids (funsig-stamp funsig))))))
+      (multiple-value-bind (phi fresh) (renaming (funsig-result-tynames funsig) phi)
+        (let ((env (realise-env (funsig-result-env funsig) phi)))
+          (maximise-instance-equality env fresh)
+          (renew-exceptions env ids (funsig-stamp funsig)))))))
+
+(defun maximise-instance-equality (env tynames)
+  "Let the datatypes of ENV, a functor's result for one argument, admit
+equality where this argument's types do.  TYNAMES are the names that this
+application generated.  The Definition fixes the attribute in the functor's
+body, where a type of the parameter may not admit equality; SML/NJ and MLton
+decide it at each application, and programs (RedPRL) rely on that."
+  (let ((datatypes '()))
+    (labels ((walk (env)
+               (loop for (nil . tystr) in (env-te env)
+                     for tyname = (and (eq (tystr-kind tystr) :datatype)
+                                       (tystr-ve tystr)
+                                       (tyfcn-tyname (tystr-tyfcn tystr)))
+                     when (and tyname
+                               (null (tyname-equality tyname))
+                               (member tyname tynames :test #'eq)
+                               (not (assoc tyname datatypes :test #'eq)))
+                       do (push (cons tyname (tystr-ve tystr)) datatypes))
+               (loop for (nil . sub) in (env-se env)
+                     do (walk sub))))
+      (walk env))
+    (loop for (tyname) in datatypes do (setf (tyname-equality tyname) t))
+    (loop while (loop for (tyname . ve) in datatypes
+                      when (and (tyname-equality tyname)
+                                (notevery (lambda (entry)
+                                            (let ((arg (constructor-argument (cdr entry))))
+                                              (or (null arg) (datatype-admits-equality-p arg))))
+                                          ve))
+                        do (setf (tyname-equality tyname) nil)
+                        and collect tyname))))
 
 (defun renew-exceptions (env ids stamp)
   "ENV with the exceptions of the functor parameter (the keys of IDS) taken

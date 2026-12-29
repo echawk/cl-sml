@@ -390,6 +390,9 @@ later files declare constructors and infixes at top level."
   (need-in *structures* "HOL_Interactive")
   (let ((source (translated (patched script)))
         (directory (ensure-directories-exist (merge-pathnames "theories/" *work*))))
+    ;; What HOL's syntax stands for: Definition ... End mentions TotalDefn,
+    ;; CoInductive ... End CoIndDefLib.
+    (load-references source)
     (finish-output) (finish-output *error-output*)
     (let ((child (sb-posix:fork)))
       (when (zerop child)
@@ -444,6 +447,7 @@ A name that ends in `/' stands for the theories of that directory."
                       else collect name))
     (or (need-in *structures* name) (gethash name *structures*)
         (need-in *signatures* name) (gethash name *signatures*)
+        (script-of name)                ; it was loaded before
         (error "No HOL module is called ~A" name))))
 
 ;;; Generated sources: HOL's lexers and grammar, made by HOL's own ml-lex

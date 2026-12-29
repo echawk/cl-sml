@@ -654,3 +654,17 @@ val x = (raise A.X) handle B.Y => 0 | A.X => 1")))
   (is (rejects "structure X = struct fun double x = x + x structure X = struct end val y = double 2.0 end"
                "overloading class"))
   (is (rejects "val x = 1 val y = 0 structure S = struct val z = 99999999999999999999 end" "out of the range")))
+
+(test equality-of-the-datatypes-of-a-functor-instance
+  ;; As in SML/NJ and MLton, and as RedPRL needs, each application decides
+  ;; whether its datatypes admit equality; the Definition never lets D here.
+  (let ((f "functor F (type t val x : t) = struct datatype d = D of t | E of d list val v = D x end "))
+    (is (binds (concatenate 'string f "structure S = F (type t = int val x = 3) val b = S.v = S.E []")
+               "val b : bool"))
+    (is (rejects (concatenate 'string f "structure S = F (type t = real val x = 3.0) val b = S.v = S.E []")
+                 "does not admit equality")))
+  (is (rejects "functor F (type t val x : t) = struct abstype d = D of t with val v = D x end end
+structure S = F (type t = int val x = 3) val b = S.v = S.v"
+               "does not admit equality"))
+  (is (rejects "functor F () = struct datatype t = T of int -> int end structure S = F () fun f (x : S.t) = x = x"
+               "does not admit equality")))

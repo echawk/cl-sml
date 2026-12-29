@@ -17,6 +17,8 @@ the environment.")
 
 (defvar *sml-library-files*
   '(("basis/" . :basis) ("basis.cm" . :basis) ("basis.mlb" . :basis)
+    ;; BackTrace is among *SML-COMPATIBILITY-FILES*.
+    ("smlnj-tdp/back-trace.cm" . :basis)
     ("mlyacc-lib/mlyacc-lib.mlb" . :ml-yacc-lib) ("ml-yacc-lib.cm" . :ml-yacc-lib)
     ("ml-yacc/ml-yacc-lib.cm" . :ml-yacc-lib))
   "The libraries of a compiler that MLB files name as $(SML_LIB)/NAME and CM
@@ -156,11 +158,17 @@ library that is not a file."
          (when (uiop:string-prefix-p "$" text)
            (let* ((slash (or (position #\/ text) (length text)))
                   (name (subseq text 1 slash)))
-             (if (and (string= name "smlnj") (< slash (length text)))
-                 (return-from sml-project-member (library (subseq text (1+ slash))))
+             (cond
+               ((and (string= name "smlnj") (< slash (length text)))
+                (return-from sml-project-member (library (subseq text (1+ slash)))))
+               ;; $smlnj-tdp/back-trace.cm
+               ((and (uiop:string-prefix-p "smlnj" name)
+                     (not (sml-path-variable-value name)))
+                (return-from sml-project-member (library (subseq text 1))))
+               (t
                  (setf text (concatenate 'string
                                          (string-right-trim "/" (sml-path-variable name file))
-                                         (subseq text slash))))))
+                                         (subseq text slash)))))))
          (merge-pathnames (uiop:parse-native-namestring text)
                           (uiop:pathname-directory-pathname file)))))))
 
@@ -272,7 +280,8 @@ path INPUT."
 
 (defparameter *sml-compatibility-files*
   '(("SMLofNJ" "SMLofNJ") ("Signals" "SMLofNJ" "Signals") ("Unsafe" "Unsafe") ("MLton" "MLton")
-    ("Posix" "Posix") ("Socket" "Socket") ("CharBuffer" "MonoBuffer") ("Word8Buffer" "MonoBuffer") ("MONO_BUFFER" "MonoBuffer")
+    ("Posix" "Posix") ("Socket" "Socket") ("BackTrace" "BackTrace")
+    ("CharBuffer" "MonoBuffer") ("Word8Buffer" "MonoBuffer") ("MONO_BUFFER" "MonoBuffer")
     ("Word8VectorSlice.getVec" "MonoSequence") ("CharVectorSlice.getVec" "MonoSequence"))
   "The modules (and values of modules) that SML/NJ and MLton have besides the
 Basis Library's, and the files of src/compat/ that define some of them.")
