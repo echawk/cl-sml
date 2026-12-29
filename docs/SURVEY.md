@@ -62,7 +62,7 @@ else was tried.
 | JonPRL | 343 | all 14 commands of its `make test` succeed, the longest in 5 s |
 | sml-redprl | 317 | its `run-tests.sh` (57 proof files: 42 to accept, 15 to refuse) runs as expected with cmlib's current version; the slowest file takes 23 s. Loading needs a heap larger than SBCL's 4 GB (9 GB is enough) |
 | MLton 20241230 | 607 | compiles programs to native executables (see below) |
-| ML Kit | 249 | its Barry version, which writes SML (`src/Compiler/barry.mlb`) loads in 68 s and starts; it needs an installed basis library to do more, which was not tried |
+| ML Kit | 249 | its Barry version, which writes simplified SML (`src/Compiler/barry.mlb`), loads in 68 s, compiles the ML Kit's own Basis Library and its 18 test programs (`test/barry`).  What it writes for 17 of them prints the expected output when cl-sml runs it; `life` needs `resetRegions`, which only the ML Kit has |
 | qcheck | 154 | its tests run; those of `Int<N>`, `Bool` and `Char` pass.  `String/from-to`, `String/invalid` and `Date/from-to` fail because they expect what the Basis Library does not say (`fromString` stops at a character it cannot read; `Date.toString` writes days as `04`) |
 | smlfmt | 1,993 | formats a small file as it should |
 | wpp, ml-mukanren | 4, 1 | the examples in the sources give the results the comments say |

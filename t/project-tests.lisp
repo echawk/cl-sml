@@ -191,9 +191,18 @@ b c
 killed
 no such program
 ok
+parent
+exec
 "
                (run-project (asdf:system-relative-pathname
                              :cl-sml "t/testdata/unix-processes.sml")))))
+
+(test files-of-posix
+  (is (string= (format nil "tftftttft 5 2 640~%t none~%")
+               (run-project (asdf:system-relative-pathname
+                             :cl-sml "t/testdata/posix-files.sml"))))
+  (is (= #o104755 (cl-sml::parse-file-mode "-rwsr-xr-x")))
+  (is (= #o041776 (cl-sml::parse-file-mode "drwxrwxrwT"))))
 
 (test back-trace-library-of-sml-nj
   ;; RedPRL's frontend.cm names this library where SML/NJ has it.

@@ -88,10 +88,15 @@ struct
     end
     val wordToPid = SysWord.toInt
     val pidToWord = SysWord.fromInt
-    fun fork () : pid option = unsupported "Process.fork"
-    fun exec (_ : string * string list) = unsupported "Process.exec"
-    fun exece (_ : string * string list * string list) = unsupported "Process.exece"
-    fun execp (_ : string * string list) = unsupported "Process.execp"
+    fun fork () = case ClSml.Process.fork () of 0 => NONE | pid => SOME pid
+    (* The program runs in a process of its own, for which this one waits. *)
+    fun become (program, arguments) =
+        ClSml.exitNow (ClSml.Process.wait (ClSml.Process.start (program, arguments, false)))
+    fun rest arguments = if null arguments then [] else tl arguments
+    fun execp (program, arguments) = become (program, rest arguments)
+    fun exec (program, arguments) = become (program, rest arguments)
+    fun exece (program, arguments, environment) =
+        become ("/usr/bin/env", "-i" :: environment @ program :: rest arguments)
     fun exitStatus code = if code = 0 then W_EXITED else W_EXITSTATUS (Word8.fromInt code)
     fun childError name = raise OS.SysErr ("Process." ^ name ^ ": no child process", NONE)
     (* The children are those that ClSml.Process has started. *)
@@ -174,9 +179,11 @@ struct
     datatype open_mode = O_RDONLY | O_WRONLY | O_RDWR
 
     fun mkdir (name, _ : S.mode) = OS.FileSys.mkDir name
-    fun mkfifo (name, _ : S.mode) =
-        if ClSml.Process.wait (ClSml.Process.start ("mkfifo", [name], false)) = 0 then ()
-        else raise OS.SysErr ("mkfifo: " ^ name, NONE)
+    fun run (command, arguments) =
+        if ClSml.Process.wait (ClSml.Process.start (command, arguments, false)) = 0 then ()
+        else raise OS.SysErr (String.concatWith " " (command :: arguments), NONE)
+    fun octal (mode : S.mode) = SysWord.fmt StringCvt.OCT mode
+    fun mkfifo (name, mode) = run ("mkfifo", ["-m", octal mode, name])
     fun umask (_ : S.mode) : S.mode = unsupported "FileSys.umask"
     fun fchmod (_ : file_desc, _ : S.mode) : unit = unsupported "FileSys.fchmod"
     fun chown (_ : string, _ : uid, _ : gid) : unit = unsupported "FileSys.chown"
@@ -213,30 +220,30 @@ struct
 
     structure ST =
     struct
-      datatype stat = NAMED of string | OPEN of {size : Position.int}
-      fun size (NAMED name) = OS.FileSys.fileSize name
-        | size (OPEN {size}) = size
-      fun mtime (NAMED name) = OS.FileSys.modTime name
-        | mtime _ = unsupported "FileSys.ST.mtime of a descriptor"
-      val atime = mtime and ctime = mtime
-      fun isDir (NAMED name) = OS.FileSys.isDir name | isDir _ = false
-      fun isLink (NAMED name) = OS.FileSys.isLink name | isLink _ = false
-      fun isReg s = not (isDir s) andalso not (isLink s)
-      fun isChr (_ : stat) = false
-      fun isBlk (_ : stat) = false
-      fun isFIFO (_ : stat) = false
-      fun isSock (_ : stat) = false
-      fun mode (_ : stat) : S.mode = unsupported "FileSys.ST.mode"
-      fun ino (_ : stat) : ino = unsupported "FileSys.ST.ino"
-      fun dev (_ : stat) : dev = unsupported "FileSys.ST.dev"
-      fun nlink (_ : stat) : int = unsupported "FileSys.ST.nlink"
-      fun uid (_ : stat) : uid = unsupported "FileSys.ST.uid"
-      fun gid (_ : stat) : gid = unsupported "FileSys.ST.gid"
+      (* The fields that ClSml.fileStatus gives, or a descriptor's size *)
+      datatype stat = STAT of int list | OPEN of {size : Position.int}
+      fun field (i, name) (STAT fields) = List.nth (fields, i)
+        | field (_, name) _ = unsupported ("FileSys.ST." ^ name ^ " of a descriptor")
+      fun word f s = SysWord.fromInt (field f s)
+      fun time f s = Time.fromSeconds (Int.toLarge (field f s))
+      fun size (OPEN {size}) = size
+        | size s = Position.fromInt (field (6, "size") s)
+      val atime = time (7, "atime") val mtime = time (8, "mtime")
+      val ctime = time (9, "ctime")
+      val dev : stat -> dev = word (0, "dev") val ino : stat -> ino = word (1, "ino")
+      val nlink = field (3, "nlink")
+      val uid : stat -> uid = word (4, "uid") val gid : stat -> gid = word (5, "gid")
+      val whole = word (2, "mode")
+      fun mode s : S.mode = SysWord.andb (whole s, 0wxFFF)
+      fun kind w (s as STAT _) = SysWord.andb (whole s, 0wxF000) = w
+        | kind w _ = w = 0wx8000
+      val isDir = kind 0wx4000 val isLink = kind 0wxA000 val isReg = kind 0wx8000
+      val isChr = kind 0wx2000 val isBlk = kind 0wx6000 val isFIFO = kind 0wx1000
+      val isSock = kind 0wxC000
     end
 
-    fun lstat name = if OS.FileSys.access (name, []) then ST.NAMED name
-                     else raise OS.SysErr ("No such file or directory", NONE)
-    val stat = lstat
+    fun stat name = ST.STAT (ClSml.fileStatus (name, true))
+    fun lstat name = ST.STAT (ClSml.fileStatus (name, false))
     (* The size: what is left to read, which then stays in the stream. *)
     fun fstat (ref (IN s)) =
         let val rest = BinIO.StreamIO.inputAll (BinIO.getInstream s)
@@ -251,9 +258,9 @@ struct
     fun iodToFD d = List.find (fn fd => fdToIOD fd = d) [stdin, stdout, stderr]
     fun inoToWord i = i
     fun devToWord d = d
-    fun symlink {old = _ : string, new = _ : string} : unit = unsupported "FileSys.symlink"
-    fun link {old = _ : string, new = _ : string} : unit = unsupported "FileSys.link"
-    fun chmod (_ : string, _ : S.mode) : unit = unsupported "FileSys.chmod"
+    fun symlink {old, new} = run ("ln", ["-s", old, new])
+    fun link {old, new} = run ("ln", [old, new])
+    fun chmod (name, mode) = run ("chmod", [octal mode, name])
   end
 
   structure IO =

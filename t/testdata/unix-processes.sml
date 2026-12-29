@@ -15,3 +15,11 @@ val () = (Unix.kill (s, Posix.Signal.term); print (if OS.Process.isSuccess (Unix
 val () = (Unix.execute ("/no/such", []); print "bad\n") handle OS.SysErr _ => print "no such program\n"
 val pid = ClSml.Process.start ("sh", ["-c", "exit 4"], false)
 val () = print (case Posix.Process.wait () of (p, Posix.Process.W_EXITSTATUS 0w4) => if p = pid then "ok\n" else "pid\n" | _ => "?\n")
+val () = case Posix.Process.fork () of
+             NONE => (print "child\n"; Posix.Process.exit 0w7)
+           | SOME pid => print (case Posix.Process.waitpid (Posix.Process.W_CHILD pid, []) of
+                                    (_, Posix.Process.W_EXITSTATUS 0w7) => "parent\n" | _ => "?\n")
+val () = case Posix.Process.fork () of
+             NONE => Posix.Process.execp ("sh", ["sh", "-c", "exit 5"])
+           | SOME pid => print (case Posix.Process.wait () of
+                                    (_, Posix.Process.W_EXITSTATUS 0w5) => "exec\n" | _ => "?\n")

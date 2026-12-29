@@ -26,6 +26,8 @@
 (defvar *work* (merge-pathnames "../../.cache/hol/" *here*)
   "Where generated files go: lexers, translated sources and theories.")
 (defvar *package-name* "SML.HOL")
+;; SML-LISP-SOURCE would keep the Lisp code of all of HOL4: a gigabyte.
+(setf cl-sml:*record-sml-lisp-source* nil)
 (defvar *verbose* t)
 
 ;;; Where modules come from.  A name found in an earlier directory hides

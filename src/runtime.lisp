@@ -368,6 +368,15 @@ constructor names are unique within a datatype."
                                   (sml-constructor-canonical-symbol source)))
       (export (list target) (ensure-sml-package package-name)))))
 
+(defun alias-sml-module-members (package-name qualifier source-module members)
+  "Bind each of MEMBERS, members of the structure SOURCE-MODULE, under its
+name with QUALIFIER, \"\" or a structure's name and a dot, in front."
+  (dolist (member members)
+    (alias-sml-module-member-to-name package-name
+                                     (concatenate 'string qualifier member)
+                                     source-module
+                                     member)))
+
 (defun alias-sml-constructor (target source)
   "Make constructor symbol TARGET denote the constructor SOURCE denotes."
   (forget-sml-binding-cell target)
@@ -3266,7 +3275,8 @@ raises is lost, and what it gives to atExit is run too."
 
 (defvar *sml-processes* (make-hash-table)
   "Process id -> process-info of the processes this program started and has not
-waited for.")
+waited for; for one that it forked, :FORKED or, once it has ended, its exit
+code.")
 
 (defun sml-start-process (tuple)
   "Start (program, arguments, pipes): its standard input and output are pipes
@@ -3297,15 +3307,34 @@ of characters or, unless PIPES, this process's.  Its process id."
   (let ((process (sml-started-process pid)))
     (sml-tuple (uiop:process-info-output process) (uiop:process-info-input process))))
 
+(defun sml-fork (unit)
+  (declare (ignore unit))
+  (finish-output)
+  (let ((pid (or (portable-fork) (sml-raise-sys-err "fork: this process cannot be copied"))))
+    (with-sml-runtime-lock ()
+      (if (zerop pid)
+          (clrhash *sml-processes*)
+          (setf (gethash pid *sml-processes*) :forked)))
+    pid))
+
 (defun sml-wait-process (pid)
   "The exit code of process PID, once it has ended."
   (let ((process (sml-started-process pid)))
-    (prog1 (uiop:wait-process process)
+    (prog1 (case process
+             (:forked (portable-wait-for-fork pid t))
+             (t (if (integerp process) process (uiop:wait-process process))))
       (with-sml-runtime-lock () (remhash pid *sml-processes*)))))
 
 (defun sml-waited-process (pid)
   "Has process PID ended, so that SML-WAIT-PROCESS returns at once?"
-  (not (uiop:process-alive-p (sml-started-process pid))))
+  (let ((process (sml-started-process pid)))
+    (cond ((integerp process) t)
+          ((eq process :forked)
+           (let ((code (portable-wait-for-fork pid nil)))
+             (when code
+               (with-sml-runtime-lock () (setf (gethash pid *sml-processes*) code))
+               t)))
+          (t (not (uiop:process-alive-p process))))))
 
 (defun sml-child-processes (unit)
   (declare (ignore unit))
@@ -3699,12 +3728,18 @@ name, for `use{b = NAME}'.")
                     ("OS.FileSys.rmDir" . ,#'sml-os-file-sys-rm-dir)
                     ("OS.Process.terminate" . ,#'sml-os-process-terminate)
                     ("ClSml.startProcess" . ,#'sml-start-process)
+                    ("ClSml.fork" . ,#'sml-fork)
                     ("ClSml.processPipes" . ,#'sml-process-pipes)
                     ("ClSml.waitProcess" . ,#'sml-wait-process)
                     ("ClSml.waitedProcess" . ,#'sml-waited-process)
                     ("ClSml.childProcesses" . ,#'sml-child-processes)
                     ("ClSml.signalProcess" . ,#'sml-signal-process)
                     ("ClSml.identity" . ,#'identity)
+                    ("ClSml.fileStatus"
+                     . ,(lambda (tuple)
+                          (or (portable-file-status (sml-host-name (sml-tuple-first tuple))
+                                                    (sml-tuple-second tuple))
+                              (sml-raise-sys-err "No such file or directory"))))
                     ("ClSml.uname"
                      . ,(lambda (unit)
                           (declare (ignore unit))

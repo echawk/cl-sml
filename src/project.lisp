@@ -875,9 +875,12 @@ list of items that each need the next, and the last the first."
 
 (defun load-sml-project (file &key package verbose)
   "Load the program that FILE, an MLB, CM or SML file, describes into the SML
-package PACKAGE (by default one named after FILE).  Returns the package."
+package PACKAGE (by default one named after FILE).  Returns the package.  The Lisp
+code of its declarations is not kept for SML-LISP-SOURCE: a large program's
+takes more memory than the program."
   (let* ((file (merge-pathnames file))
-         (package (or package (pathname->sml-package-name file))))
+         (package (or package (pathname->sml-package-name file)))
+         (*record-sml-lisp-source* nil))
     (loop for (kind value) in (sml-project-items file)
           do (when verbose
                (format t "~&;; ~A~%" value)

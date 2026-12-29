@@ -628,18 +628,20 @@ COMPILE-LOCAL-DECLS-INTO-BODY)."
   (if (null decs)
       (funcall body-function local-exceptions lexical-env)
       (let* ((dec (first decs))
-             (extended-exceptions (extend-local-exceptions local-exceptions dec))
-             (scope (multiple-value-list (local-declaration-scope dec lexical-env))))
+             (extended-exceptions (extend-local-exceptions local-exceptions dec)))
         (ir-lower-declaration
          dec local-exceptions lexical-env
          (lambda ()
-           (let ((*sml-binding-symbol-env*
-                   (append (second scope) *sml-binding-symbol-env*))
-                 (*sml-constructor-symbol-env*
-                   (append (third scope) *sml-constructor-symbol-env*))
-                 (*sml-local-constructor-arities*
-                   (append (local-datatype-constructor-arities dec)
-                           *sml-local-constructor-arities*)))
+           ;; After DEC is lowered: a structure's members have their variables
+           ;; only then.
+           (let* ((scope (multiple-value-list (local-declaration-scope dec lexical-env)))
+                  (*sml-binding-symbol-env*
+                    (append (second scope) *sml-binding-symbol-env*))
+                  (*sml-constructor-symbol-env*
+                    (append (third scope) *sml-constructor-symbol-env*))
+                  (*sml-local-constructor-arities*
+                    (append (local-datatype-constructor-arities dec)
+                            *sml-local-constructor-arities*)))
              (with-structure-scope ((declaration-structure-scope dec))
                (ir-lower-declarations (rest decs) extended-exceptions
                                       (append (first scope) lexical-env)
@@ -764,9 +766,9 @@ returns, as COMPILE-LOCAL-DECL compiles it."
              (list :module form (gethash dec *ir-nested-structures*))
              body)))
       (:local
-       (let ((outer (list *sml-binding-symbol-env* *sml-constructor-symbol-env*
-                          *sml-local-constructor-arities* *sml-local-structure-members*
-                          *sml-local-structure-prefixes* *functor-scope-structures*)))
+       ;; What follows `local ... in ... end' is lowered in the environment
+       ;; around it.
+       (let ((body-thunk (in-compiler-scope-function body-thunk)))
          (ir-lower-declarations
           (second dec) local-exceptions lexical-env
           (lambda (local-exceptions lexical-env)
@@ -774,16 +776,7 @@ returns, as COMPILE-LOCAL-DECL compiles it."
              (third dec) local-exceptions lexical-env
              (lambda (local-exceptions lexical-env)
                (declare (ignore local-exceptions lexical-env))
-               ;; What follows `local ... in ... end' is lowered in the
-               ;; environment around it.
-               (destructuring-bind (*sml-binding-symbol-env*
-                                    *sml-constructor-symbol-env*
-                                    *sml-local-constructor-arities*
-                                    *sml-local-structure-members*
-                                    *sml-local-structure-prefixes*
-                                    *functor-scope-structures*)
-                   outer
-                 (funcall body-thunk)))))))))))
+               (funcall body-thunk))))))))))
 
 (defun ir-lower-local-fun (fun-dec local-exceptions lexical-env)
   "The term of the function a `fun' of a `let' or `local' declares: like a

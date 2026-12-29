@@ -1716,6 +1716,62 @@ structure X = F () val () = print (Int.toString (X.f [3] + X.g true X.r) ^ \"\\n
 fun h (op :: {1 = x, 2 = _}) = x | h [] = 0
 val () = print (concat (map Int.toString [f [], f [1], g [5], h [6]]) ^ \"\\n\")"))))
 
+(test structures-named-through-another-name-of-their-parent
+  ;; The ML Kit's OpacityElim.
+  (dolist (signature '("" ":> sig val g : P.t -> P.t end"))
+    (is (string= (lines "ok")
+                 (run-sml
+   "signature D = sig datatype d = C of int * int | X end
+functor DF () = struct datatype d = C of int * int | X end
+functor PF (structure D : D) = struct structure D = D datatype t = T of D.d end
+structure E = DF () structure P = PF (structure D = E)"
+   (format nil "structure O ~A = struct
+  structure Q = P structure D = Q.D
+  local open D in fun f (C (i, j)) = (case (i, j) of (a, b) => C (b, a)) | f d = d end
+  local open Q in fun g (T d) = T (f d) end
+end
+val () = case O.g (P.T (P.D.C (1, 2))) of P.T (E.C (2, 1)) => print \"ok\\n\" | _ => print \"bad\\n\"" signature))))))
+
+(test locals-in-locals-open-structures
+  ;; The ML Kit's CompileDec: what the body of a `local' in a `local' or a
+  ;; `let' opens, and the datatypes that it declares.
+  (is (string= (lines "23724" "32" "26" "117" "7530 7530" "true" "8")
+               (run-sml "structure S = struct val a = 1 fun f x = x + 1 datatype t = P of int * int | Q exception E of int structure T = struct val b = 7 end end
+fun p s = print (s ^ \"\\n\")
+val i = Int.toString
+val () = p (let val a = 5 fun f x = x local val k = 2 in open S val c = k + a end in i (f a) ^ i c ^ i T.b ^ (case P (1, 2) of P (x, y) => i y | Q => \"q\") ^ ((raise E 4) handle E n => i n) end)
+functor F (X : sig val z : int structure U : sig val u : int datatype d = D of int * int | N end end) = struct
+  local local structure Y = struct val y = X.z fun g n = n + y end in open Y X.U end
+        local open X in datatype e = datatype U.d val zz = z end
+  in fun h (D (m, n)) = g m + n * zz | h N = u end
+  fun k () = let local local open X in open U end in open X.U end in h (D (u, X.z)) + h N end
+end
+structure FF = F (struct val z = 3 structure U = struct val u = 10 datatype d = D of int * int | N end end)
+val () = p (i (FF.k ()))
+val () = p (let local structure Z = struct val q = 8 structure W = struct val w = 9 end end in open Z local open W in val v = w end end in i (q + v + W.w) end)
+structure G :> sig val r : int end = struct
+  local val a = 100 local open S in open T fun f x = x * b end local val b = 3 in fun g x = f x + b + a end in val r = g 2 end
+end
+val () = p (i G.r)
+val x = let local datatype d = A | B of int * int | C of int in datatype e = datatype d  fun mk 0 = A | mk 1 = B (1,2) | mk n = C n end
+ fun f A = 0 | f (B (x, y)) = x + y | f (C n) = n in f (mk 0) + 10 * f (mk 1) + 100 * f (mk 5) + 1000 * f (B (3,4)) end
+val y = let local val k = 1 in datatype d = A | B of int * int | C of int  fun mk 0 = A | mk 1 = B (k,2) | mk n = C n end
+ fun f A = 0 | f (B (x, y)) = x + y | f (C n) = n in f (mk 0) + 10 * f (mk 1) + 100 * f (mk 5) + 1000 * f (B (3,4)) end
+val () = print (Int.toString x ^ \" \" ^ Int.toString y ^ \"\\n\")
+structure C = struct
+ local
+  local structure Span :> sig type span val from_int : int -> span val eq_int : span -> int -> bool end =
+   struct type span = int fun from_int i = i fun eq_int a b = a = b end
+  in open Span end
+  fun span (x, _) = from_int x
+  fun static c n =
+    let val s = 3 in case c of (1, _) => true | _ => if eq_int (span c) (n + 1) then true else false end
+ in fun t x y = static x y end
+end
+val () = print (Bool.toString (C.t (3, 4) 2) ^ \"\\n\")
+val () = print (let local structure Z = struct val q = \"8\\n\" end in open Z end in q end)
+"))))
+
 (test rebound-basis-names-in-later-units
   ;; Names whose basis binding the compiler knows are not special.
   (let ((definitions "structure Int = struct open Int fun toString (_ : int) = \"mine\" end

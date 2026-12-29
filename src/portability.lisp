@@ -426,6 +426,29 @@ float conversions differ between implementations."
                   (setf r (* f 2) s (* (expt 2 (- e)) 2) m+ 1 m- 1))))
         (scale)))))
 
+;;; Copies of this process, which only some hosts can make.
+
+(defun portable-fork ()
+  "Fork this process: 0 in the new process, whose id the old one gets.  NIL
+where the host cannot do that."
+  #+(and sbcl unix)
+  (progn
+    (require :sb-posix)
+    ;; It fails when there are other threads.
+    (ignore-errors (uiop:symbol-call '#:sb-posix '#:fork)))
+  #-(and sbcl unix) nil)
+
+(defun portable-wait-for-fork (pid waitp)
+  "The exit code of the process PID that PORTABLE-FORK made, or 128 and the
+signal that ended it, or NIL when it has not ended yet and WAITP is false."
+  (declare (ignorable pid waitp))
+  #+(and sbcl unix)
+  (multiple-value-bind (ended status)
+      (uiop:symbol-call '#:sb-posix '#:waitpid pid (if waitp 0 1)) ; 1 is WNOHANG
+    (and (eql ended pid)
+         (let ((signal (logand status #x7f)))
+           (if (zerop signal) (ldb (byte 8 8) status) (+ 128 signal))))))
+
 ;;; Files.  Where the host has no function for it, a command does it.
 
 (defun portable-run-file-command (&rest command)
@@ -445,6 +468,43 @@ that the string PATH names?"
           path (ecase mode (#\r 4) (#\w 2) (#\x 1))))
   #-(and sbcl unix)
   (nth-value 1 (portable-run-file-command "test" (format nil "-~C" mode) path)))
+
+(defun portable-file-status (path followp)
+  "What POSIX's stat (lstat unless FOLLOWP) says of the file that the string
+PATH names: a list of its device, serial number, mode with the kind of file,
+links, user, group, size, and the Unix times of access, modification and
+change; or NIL.  Without a call to the system the times are 0, and so is the
+device."
+  #+(and sbcl unix)
+  (multiple-value-bind (okp dev ino mode nlink uid gid rdev size atime mtime ctime)
+      (if followp (sb-unix:unix-stat path) (sb-unix:unix-lstat path))
+    (declare (ignore rdev))
+    (and okp (list dev ino mode nlink uid gid size atime mtime ctime)))
+  #-(and sbcl unix)
+  (multiple-value-bind (line okp)
+      (portable-run-file-command "ls" (if followp "-dilnL" "-diln") path)
+    (when okp
+      (destructuring-bind (ino mode nlink uid gid size &rest rest)
+          (remove "" (uiop:split-string line) :test #'string=)
+        (declare (ignore rest))
+        (list 0 (parse-integer ino) (parse-file-mode mode) (parse-integer nlink)
+              (parse-integer uid) (parse-integer gid)
+              (or (parse-integer size :junk-allowed t) 0) 0 0 0)))))
+
+(defun parse-file-mode (string)
+  "The number for a mode as ls writes it, such as \"-rwxr-sr-x\"."
+  (let ((kind (ecase (char string 0)
+                (#\- #o100000) (#\d #o040000) (#\l #o120000) (#\c #o020000) (#\b #o060000)
+                (#\p #o010000) (#\s #o140000))))
+    (loop for i from 1 to 9
+          for char = (char string i)
+          for bit = (ash 1 (- 9 i))
+          do (case char
+               (#\-)
+               ((#\s #\t) (incf kind (+ bit (ash #o4000 (- (floor (1- i) 3))))))
+               ((#\S #\T) (incf kind (ash #o4000 (- (floor (1- i) 3)))))
+               (t (incf kind bit))))
+    kind))
 
 (defun portable-rename-file (old new)
   "Give the file or directory OLD the name NEW, both strings; true when that
