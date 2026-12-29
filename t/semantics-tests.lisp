@@ -1772,6 +1772,26 @@ val () = print (Bool.toString (C.t (3, 4) 2) ^ \"\\n\")
 val () = print (let local structure Z = struct val q = \"8\\n\" end in open Z end in q end)
 "))))
 
+(test large-programs-are-compiled-in-pieces
+  (uiop:with-temporary-file (:pathname path :stream stream :type "sml")
+    (write-string "datatype t = A | B of int * int
+val r = ref 0
+exception E of int
+fun f A = 0 | f (B (x, y)) = (r := !r + 1; x * y)
+structure S = struct val x = f (B (2, 3)) fun g n = raise E (n + x) end
+val y = S.g 1 handle E n => n + !r
+val () = print (Int.toString y ^ \"\\n\")
+val () = raise E 5
+val () = print \"not reached\\n\"" stream)
+    (finish-output stream)
+    (dolist (size '(1 20 200000))
+      (is (string= (lines "8")
+                   (with-output-to-string (*standard-output*)
+                     (let ((cl-sml::*sml-artifact-size* size))
+                       (handler-case
+                        (cl-sml:load-sml-file path :package "SML.PIECES")
+                      (cl-sml::sml-raised-exception () nil)))))))))
+
 (test rebound-basis-names-in-later-units
   ;; Names whose basis binding the compiler knows are not special.
   (let ((definitions "structure Int = struct open Int fun toString (_ : int) = \"mine\" end
