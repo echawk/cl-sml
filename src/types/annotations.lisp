@@ -119,13 +119,13 @@ the overloaded instance."
 
 (defun ve-members (ve prefix)
   (loop for (vid . valstr) in (env-latest ve)
-        collect (cons (status-string valstr) (concatenate 'string prefix vid))))
+        collect (cons (status-string valstr) (cl-sml::shared-sml-name prefix vid))))
 
 (defun env-members (env &optional (prefix ""))
   "The value members of ENV and of its structures, as (status . longvid)."
   (append (ve-members (env-ve env) prefix)
           (loop for (strid . sub) in (env-latest (env-se env))
-                append (env-members sub (concatenate 'string prefix strid ".")))))
+                append (env-members sub (cl-sml::shared-sml-name prefix strid ".")))))
 
 (defun native-structure-members (node &optional (table *native-annotations*))
   "The value members (status . longvid) of the structure that binding NODE

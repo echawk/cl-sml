@@ -159,6 +159,21 @@ val () = print (Byte.bytesToString (Posix.IO.readVec (fd, 5)) ^ \"\\n\")")
            (cl-sml::*sml-command-line* (list (uiop:native-namestring file) "x")))
       (is (string= (format nil "42abc5~%val r~%") (run-project file))))))
 
+(test processes-of-unix-and-posix
+  ;; MLton calls the C compiler with them.
+  (is (string= "     1	one
+     2	two
+done
+b c
+3
+0 C8 A FF done
+killed
+no such program
+ok
+"
+               (run-project (asdf:system-relative-pathname
+                             :cl-sml "t/testdata/unix-processes.sml")))))
+
 (test back-trace-library-of-sml-nj
   ;; RedPRL's frontend.cm names this library where SML/NJ has it.
   (with-files (directory

@@ -50,8 +50,9 @@ the Basis Library can express, and say at the top what they leave out:
 
 - a continuation (`callcc`) can only be thrown to while its `callcc` runs;
 - `Unsafe` checks bounds;
-- `Posix` reads and writes files, but knows no owners, modes or processes, and
-  `Unix` cannot make one: those functions raise `OS.SysErr`;
+- `Unix` starts programs and talks to them through pipes; `Posix` reads and
+  writes files and waits for those programs, but knows no owners or modes and
+  cannot `fork` or `exec`: those functions raise `OS.SysErr`;
 - `Signals` never delivers a signal, and `Socket` only has types.
 
 ## Limits

@@ -244,7 +244,7 @@ to what they are.)"
 
 (defun qualify-sml-name (prefix name)
   (if (and prefix (not (string= prefix "")))
-      (format nil "~A.~A" prefix name)
+      (shared-sml-name (string prefix) "." (string name))
       name))
 
 (defun current-qualified-sml-name (name)
@@ -3062,7 +3062,8 @@ calls it with the fields of its argument."
                                               lexical-env)))))
        `(progn
           ,@forms
-          (register-sml-structure-members ,(target-sml-package-name) ,module-name ',members))))
+          (register-sml-structure-members ,(target-sml-package-name) ,module-name
+                                          ',members t))))
     ((eq (car ast) :expr)
      (compile-expr (second ast) local-exceptions))
     ((eq (car ast) :exception)
@@ -3156,6 +3157,11 @@ constructor -> whether it takes an argument.")
 (defvar *functor-scope-types* nil
   "While a functor body is compiled: a table from variables to binding types.")
 
+(defvar *functor-scope-functors* nil
+  "While a functor body is compiled: the functors it applies, by name, and the
+variables that hold them.  The body means the functors that had those names
+when it was declared, so they are looked up then.")
+
 (defvar *functor-scope-instance-name* nil
   "While a functor body is compiled: the variable holding the qualified name
 of the instance being built.")
@@ -3179,13 +3185,21 @@ the member as a constructor, to the variable that holds its tag.")
     (cond ((null tag) `(sml-constructor-value-tag ,variable))
           ((eq tag t)
            (setf (gethash variable *functor-scope-tags*)
-                 (make-symbol (format nil "~A-TAG" variable))))
+                 (note-functor-scope-variable
+                  (make-symbol (format nil "~A-TAG" variable)))))
           (t tag))))
 
 (defun note-functor-scope-variable (variable)
   (when *functor-scope-variables*
     (setf (gethash variable *functor-scope-variables*) t))
   variable)
+
+(defun functor-scope-functor (name)
+  "The variable that holds the functor NAME, for an application in a functor's
+body."
+  (cdr (or (assoc name *functor-scope-functors* :test #'string=)
+           (first (push (cons name (note-functor-scope-variable (make-symbol name)))
+                        *functor-scope-functors*)))))
 
 (defvar *functor-member-origins* nil
   "While a functor body is compiled: a table from the variable of a member of
@@ -3928,8 +3942,8 @@ returns, and its members are bound when the body refers to them."
             (functor-member-let
              `((,(functor-value-variable value)
                 ,(restrict-structure-value-form
-                  `(apply-sml-functor
-                    ,(target-sml-package-name) ,functor-name ,argument-form
+                  `(instantiate-sml-functor
+                    ,(functor-scope-functor functor-name) ,functor-name ,argument-form
                     (format nil "~A.~A" ,*functor-scope-instance-name*
                             ,(qualify-sml-name (functor-scope-path scope) name)))
                   (with-functor-scope (scope)
@@ -3981,6 +3995,7 @@ its argument to the value of the structure it builds (see above)."
          (instance-name (make-symbol "INSTANCE-NAME"))
          (*functor-scope-constructors* (make-hash-table :test #'eq))
          (*functor-scope-exceptions* nil)
+         (*functor-scope-functors* nil)
          (*functor-scope-types* (make-hash-table :test #'eq))
          (*functor-scope-variables* (make-hash-table :test #'eq))
          (*functor-scope-tags* (make-hash-table :test #'eq))
@@ -4016,13 +4031,16 @@ its argument to the value of the structure it builds (see above)."
           (setf (gethash functor-name *sml-unit-functors*) specs))
         `(progn
            (register-sml-functor-members ,(target-sml-package-name) ,functor-name ',specs)
-           (register-sml-functor-instantiator
-            ,(target-sml-package-name)
-            ,functor-name
-            (lambda (,(functor-value-variable argument) ,instance-name)
-              (declare (ignorable ,(functor-value-variable argument) ,instance-name))
-              ,(prune-functor-member-lets
-                (functor-member-let argument-bindings nil body)))))))))
+           (let ,(loop for (name . variable) in *functor-scope-functors*
+                       collect `(,variable (lookup-sml-functor-instantiator
+                                            ,(target-sml-package-name) ,name)))
+             (register-sml-functor-instantiator
+              ,(target-sml-package-name)
+              ,functor-name
+              (lambda (,(functor-value-variable argument) ,instance-name)
+                (declare (ignorable ,(functor-value-variable argument) ,instance-name))
+                ,(prune-functor-member-lets
+                  (functor-member-let argument-bindings nil body))))))))))
 
 (defun compile-structure-application (ast local-exceptions lexical-env)
   "`structure S = F (A)' outside functor bodies: each member of the instance

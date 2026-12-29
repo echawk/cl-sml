@@ -180,15 +180,58 @@ take it, so that threads do not interleave inside one operation.")
 
 (defparameter *sml-exception-function-tags* (make-hash-table :test #'eq))
 
+(defvar *shared-sml-names* (make-hash-table :test #'equal)
+  "The qualified names made so far, each once: the structures and functors of
+a large program have the same members many times over.")
+
+(defun shared-sml-name (prefix &rest rest)
+  "The string PREFIX followed by the strings REST, not to be changed."
+  (let ((name (if rest (apply #'concatenate 'string prefix rest) prefix)))
+    (or (gethash name *shared-sml-names*)
+        (setf (gethash name *shared-sml-names*)
+              (if (every (lambda (char) (typep char 'base-char)) name)
+                  (coerce name 'simple-base-string)
+                  name)))))
+
 (defun sml-module-key (package-name module-name)
   (list (string-upcase (string package-name)) module-name))
 
 (defun normalize-sml-member-names (member-names)
-  (remove-duplicates (remove nil member-names) :test #'equal))
+  (mapcar #'shared-sml-name
+          (remove-duplicates (remove nil member-names) :test #'equal)))
 
-(defun register-sml-structure-members (package-name structure-name member-names)
-  (setf (gethash (sml-module-key package-name structure-name) *sml-structure-members*)
-        (normalize-sml-member-names member-names)))
+(defparameter *sml-substructures* (make-hash-table :test #'equal)
+  "The key of a structure -> the names of the structures registered inside it.")
+
+(defun register-sml-structure-members (package-name structure-name member-names
+                                       &optional completep)
+  "Record the members of a structure.  When the list is COMPLETEP, what a
+signature hides in the structures inside is forgotten too: they were
+registered with all their members, when their own declarations ended."
+  (let* ((key (sml-module-key package-name structure-name))
+         (dot (position #\. structure-name :from-end t)))
+    (setf (gethash key *sml-structure-members*) (normalize-sml-member-names member-names))
+    (when dot
+      (pushnew (subseq structure-name (1+ dot))
+               (gethash (sml-module-key package-name (subseq structure-name 0 dot))
+                        *sml-substructures*)
+               :test #'string=))
+    (when completep
+      (narrow-sml-substructures package-name structure-name))))
+
+(defun narrow-sml-substructures (package-name structure-name)
+  (let ((members (gethash (sml-module-key package-name structure-name)
+                          *sml-structure-members*)))
+    (dolist (name (gethash (sml-module-key package-name structure-name) *sml-substructures*))
+      (let* ((full-name (shared-sml-name structure-name "." name))
+             (key (sml-module-key package-name full-name))
+             (prefix (shared-sml-name name ".")))
+        (when (nth-value 1 (gethash key *sml-structure-members*))
+          (setf (gethash key *sml-structure-members*)
+                (loop for member in members
+                      when (string-prefix-p prefix member)
+                        collect (shared-sml-name (subseq member (length prefix)))))
+          (narrow-sml-substructures package-name full-name))))))
 
 (defun projected-sml-structure-members (package-name structure-name)
   (loop for separator = (position #\. structure-name :from-end t)
@@ -222,8 +265,10 @@ take it, so that threads do not interleave inside one operation.")
 are known: MEMBER-SPECS are (name type constructorp) lists (see
 FUNCTOR-SCOPE-MEMBER-SPECS)."
   (setf (gethash (sml-module-key package-name functor-name) *sml-functor-members*)
-        (remove-duplicates (remove nil member-specs) :key #'first :test #'equal
-                                                     :from-end t)))
+        (loop for (name . rest) in (remove-duplicates (remove nil member-specs)
+                                                      :key #'first :test #'equal
+                                                      :from-end t)
+              collect (cons (shared-sml-name name) rest))))
 
 (defun lookup-sml-functor-member-specs (package-name functor-name)
   (copy-list (gethash (sml-module-key package-name functor-name) *sml-functor-members*)))
@@ -480,10 +525,13 @@ An element of NAMES may be (NAME . MEMBER), for MEMBER under the name NAME."
   "The structure that functor FUNCTOR-NAME builds from the structure value
 ARGUMENT.  INSTANCE-NAME, the qualified name of the structure being bound,
 names the instance's datatype constructors."
-  (let ((instantiator (lookup-sml-functor-instantiator package-name functor-name)))
-    (unless instantiator
-      (error "Unbound SML functor ~A" functor-name))
-    (funcall instantiator argument instance-name)))
+  (instantiate-sml-functor (lookup-sml-functor-instantiator package-name functor-name)
+                           functor-name argument instance-name))
+
+(defun instantiate-sml-functor (instantiator functor-name argument instance-name)
+  (unless instantiator
+    (error "Unbound SML functor ~A" functor-name))
+  (funcall instantiator argument instance-name))
 
 (defun sml-instance-constructor-tag (package-name instance-name name)
   "The tag of the values of datatype constructor NAME (qualified by the
@@ -3204,6 +3252,66 @@ raises is lost, and what it gives to atExit is run too."
                                          :output :interactive
                                          :error-output :interactive)))
 
+;;; Processes, for Unix, Posix.Process and the like (src/compat/).
+
+(defvar *sml-processes* (make-hash-table)
+  "Process id -> process-info of the processes this program started and has not
+waited for.")
+
+(defun sml-start-process (tuple)
+  "Start (program, arguments, pipes): its standard input and output are pipes
+of characters or, unless PIPES, this process's.  Its process id."
+  (let ((command (mapcar #'sml-decode-string
+                         (cons (sml-tuple-first tuple) (sml-tuple-second tuple))))
+        (stream (if (sml-tuple-ref tuple 3) :stream :interactive)))
+    (finish-output)
+    (let* ((process (handler-case
+                        (uiop:launch-program command
+                                             :input stream :output stream
+                                             :error-output :interactive
+                                             :element-type 'character
+                                             :external-format *sml-text-file-format*)
+                      (error (condition)
+                        (sml-raise-sys-err (princ-to-string condition)))))
+           (pid (uiop:process-info-pid process)))
+      (with-sml-runtime-lock ()
+        (setf (gethash pid *sml-processes*) process))
+      pid)))
+
+(defun sml-started-process (pid)
+  (or (with-sml-runtime-lock () (gethash pid *sml-processes*))
+      (sml-raise-sys-err (format nil "no child process ~D" pid))))
+
+(defun sml-process-pipes (pid)
+  "What process PID writes, to read, and what it reads, to write."
+  (let ((process (sml-started-process pid)))
+    (sml-tuple (uiop:process-info-output process) (uiop:process-info-input process))))
+
+(defun sml-wait-process (pid)
+  "The exit code of process PID, once it has ended."
+  (let ((process (sml-started-process pid)))
+    (prog1 (uiop:wait-process process)
+      (with-sml-runtime-lock () (remhash pid *sml-processes*)))))
+
+(defun sml-waited-process (pid)
+  "Has process PID ended, so that SML-WAIT-PROCESS returns at once?"
+  (not (uiop:process-alive-p (sml-started-process pid))))
+
+(defun sml-child-processes (unit)
+  (declare (ignore unit))
+  (with-sml-runtime-lock () (loop for pid being the hash-keys of *sml-processes* collect pid)))
+
+(defun sml-signal-process (tuple)
+  "Send signal number (second TUPLE) to process (first TUPLE)."
+  (multiple-value-bind (output error code)
+      (uiop:run-program (list "/bin/kill" (format nil "-~D" (sml-tuple-second tuple))
+                              (format nil "~D" (sml-tuple-first tuple)))
+                        :ignore-error-status t :error-output :string)
+    (declare (ignore output))
+    (unless (zerop code)
+      (sml-raise-sys-err (string-trim '(#\Newline) error)))
+    (sml-unit)))
+
 (defun sml-word-primitives (structure bits)
   "The primitives of the word structure STRUCTURE, whose words have BITS
 bits.  Unchecked code may have computed their arguments with integer
@@ -3580,6 +3688,13 @@ name, for `use{b = NAME}'.")
                     ("OS.FileSys.mkDir" . ,#'sml-os-file-sys-mk-dir)
                     ("OS.FileSys.rmDir" . ,#'sml-os-file-sys-rm-dir)
                     ("OS.Process.terminate" . ,#'sml-os-process-terminate)
+                    ("ClSml.startProcess" . ,#'sml-start-process)
+                    ("ClSml.processPipes" . ,#'sml-process-pipes)
+                    ("ClSml.waitProcess" . ,#'sml-wait-process)
+                    ("ClSml.waitedProcess" . ,#'sml-waited-process)
+                    ("ClSml.childProcesses" . ,#'sml-child-processes)
+                    ("ClSml.signalProcess" . ,#'sml-signal-process)
+                    ("ClSml.identity" . ,#'identity)
                     ("ClSml.uname"
                      . ,(lambda (unit)
                           (declare (ignore unit))

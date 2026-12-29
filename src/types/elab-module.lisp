@@ -115,18 +115,19 @@ STAMP) fresh: each application generates new exceptions (rules 31, 54)."
                  (if (and (consp id) (integerp (cdr id)) (> (cdr id) stamp))
                      (setf (gethash id ids) (new-exception-id))
                      id)))
+           (renew-valstr (valstr)
+             (let ((id (if (eq (valstr-status valstr) :e)
+                           (renew (valstr-id valstr))
+                           (valstr-id valstr))))
+               (if (eq id (valstr-id valstr))
+                   valstr
+                   (make-valstr (valstr-scheme valstr) :e id))))
            (walk (env)
-             (make-env (loop for (vid . valstr) in (env-ve env)
-                             collect (cons vid
-                                           (if (eq (valstr-status valstr) :e)
-                                               (make-valstr (valstr-scheme valstr) :e
-                                                            (renew (valstr-id valstr)))
-                                               valstr)))
-                       (env-te env)
-                       (loop for (strid . sub) in (env-se env)
-                             collect (cons strid (walk sub)))
-                       (env-g env)
-                       (env-f env))))
+             (let ((ve (map-bindings #'renew-valstr (env-ve env)))
+                   (se (map-bindings #'walk (env-se env))))
+               (if (and (eq ve (env-ve env)) (eq se (env-se env)))
+                   env
+                   (make-env ve (env-te env) se (env-g env) (env-f env))))))
     (walk env)))
 
 ;;;; Structure bindings [rules 57, 61]

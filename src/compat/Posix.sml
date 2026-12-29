@@ -62,14 +62,30 @@ struct
     fun exec (_ : string * string list) = unsupported "Process.exec"
     fun exece (_ : string * string list * string list) = unsupported "Process.exece"
     fun execp (_ : string * string list) = unsupported "Process.execp"
-    fun wait () : pid * exit_status = unsupported "Process.wait"
-    fun waitpid (_ : waitpid_arg, _ : W.flags list) : pid * exit_status =
-        unsupported "Process.waitpid"
-    fun waitpid_nh (_ : waitpid_arg, _ : W.flags list) : (pid * exit_status) option =
-        unsupported "Process.waitpid_nh"
-    fun kill (_ : killpid_arg, _ : signal) : unit = unsupported "Process.kill"
-    fun fromStatus s =
-        if OS.Process.isSuccess s then W_EXITED else W_EXITSTATUS 0w1
+    fun exitStatus code = if code = 0 then W_EXITED else W_EXITSTATUS (Word8.fromInt code)
+    fun childError name = raise OS.SysErr ("Process." ^ name ^ ": no child process", NONE)
+    (* The children are those that ClSml.Process has started. *)
+    fun waitOne pid = (pid, exitStatus (ClSml.Process.wait pid))
+    fun waitAny () =
+        case ClSml.Process.children () of
+            [] => childError "wait"
+          | pids => (case List.find ClSml.Process.ended pids of
+                         SOME pid => waitOne pid
+                       | NONE => (OS.Process.sleep (Time.fromMilliseconds 5); waitAny ()))
+    val wait = waitAny
+    fun waitpid (W_CHILD pid, _ : W.flags list) = waitOne pid
+      | waitpid _ = waitAny ()
+    fun waitpid_nh (which, flags) =
+        let
+          val pids = case which of W_CHILD pid => [pid] | _ => ClSml.Process.children ()
+        in
+          case pids of
+              [] => childError "waitpid_nh"
+            | _ => Option.map waitOne (List.find ClSml.Process.ended pids)
+        end
+    fun kill (K_PROC pid, signal) = ClSml.Process.kill (pid, SysWord.toInt signal)
+      | kill _ = unsupported "Process.kill"
+    fun fromStatus s = exitStatus (ClSml.Process.exitCode s)
     (* At once, as _exit does: no atExit actions, no buffers written *)
     fun exit (w : Word8.word) =
         ClSml.exitNow (Word8.toInt w)

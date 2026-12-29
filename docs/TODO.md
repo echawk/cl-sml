@@ -134,8 +134,8 @@
     `IEEEReal.setRoundingMode` has only `TO_NEAREST` outside SBCL.
   - Compared name by name with the signatures in MLton's sources,
     2026-12-29: the required structures are complete.  Optional ones that
-    are missing: `Posix` and `Socket` (only what `src/compat/` has), `Unix`
-    (in `src/compat/` only for programs to load), `Windows`, the network
+    are missing: `Posix` and `Socket` (only what `src/compat/` has; `Unix`
+    is there too), `Windows`, the network
     databases, `Wide*`, the sizes of
     `Int<N>` and `Word<N>` other than 8, 16, 31, 32, 63 and 64, and the
     functors `StreamIO` and `ImperativeIO`.

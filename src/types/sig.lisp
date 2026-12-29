@@ -36,47 +36,93 @@
 
 ;;;; Realisation [Section 5.2]
 
+;;; What phi does not change is shared with the original, and so is what an
+;;; environment holds more than once: the structures of a large program
+;;; contain each other many times over.
+
+(defun map-sharing (function list)
+  "MAPCAR, but as much of LIST's tail as FUNCTION leaves alone is LIST's own."
+  (let* ((new (mapcar function list))
+         ;; The cells before this one are copied.
+         (shared (loop with last = list
+                       for cell on list
+                       for item in new
+                       unless (eq item (car cell)) do (setf last (cdr cell))
+                       finally (return last))))
+    (cond ((eq shared list) list)
+          ((null shared) new)
+          (t (loop for cell on list
+                   for item in new
+                   until (eq cell shared)
+                   collect item into copy
+                   finally (return (nconc copy shared)))))))
+
+(defun map-bindings (function bindings)
+  "The alist BINDINGS with FUNCTION applied to the values, sharing what it
+leaves alone."
+  (map-sharing (lambda (binding)
+                 (let ((new (funcall function (cdr binding))))
+                   (if (eq new (cdr binding)) binding (cons (car binding) new))))
+               bindings))
+
 (defun realise-type (type phi)
   (let ((type (repr type)))
-    (cond ((tvar-p type) type)
-          (t (ecase (car type)
-               (:con (let ((args (mapcar (lambda (arg) (realise-type arg phi)) (cddr type)))
-                           (tyfcn (gethash (second type) phi)))
-                       (if tyfcn
-                           (apply-tyfcn tyfcn args)
-                           (list* :con (second type) args))))
-               (:arrow (list :arrow (realise-type (second type) phi)
-                             (realise-type (third type) phi)))
-               (:record (multiple-value-bind (fields row) (expand-record type)
-                          (list :record
-                                (mapcar (lambda (field)
-                                          (cons (car field) (realise-type (cdr field) phi)))
-                                        fields)
-                                row))))))))
+    (flet ((realise (type) (realise-type type phi)))
+      (cond ((tvar-p type) type)
+            (t (ecase (car type)
+                 (:con (let ((args (map-sharing #'realise (cddr type)))
+                             (tyfcn (gethash (second type) phi)))
+                         (cond (tyfcn (apply-tyfcn tyfcn args))
+                               ((eq args (cddr type)) type)
+                               (t (list* :con (second type) args)))))
+                 (:arrow (let ((parts (map-sharing #'realise (cdr type))))
+                           (if (eq parts (cdr type)) type (cons :arrow parts))))
+                 (:record (multiple-value-bind (fields row) (expand-record type)
+                            (let ((new (map-bindings #'realise fields)))
+                              (if (and (eq new (second type)) (eq row (third type)))
+                                  type
+                                  (list :record new row)))))))))))
 
 (defun realise-tyfcn (tyfcn phi)
-  (make-tyfcn (tyfcn-params tyfcn) (realise-type (tyfcn-body tyfcn) phi)))
+  (let ((body (realise-type (tyfcn-body tyfcn) phi)))
+    (if (eq body (tyfcn-body tyfcn))
+        tyfcn
+        (make-tyfcn (tyfcn-params tyfcn) body))))
 
 (defun realise-valstr (valstr phi)
-  (let ((scheme (valstr-scheme valstr)))
-    (make-valstr (make-scheme (scheme-vars scheme) (realise-type (scheme-type scheme) phi))
-                 (valstr-status valstr) (valstr-id valstr))))
+  (let* ((scheme (valstr-scheme valstr))
+         (type (realise-type (scheme-type scheme) phi)))
+    (if (eq type (scheme-type scheme))
+        valstr
+        (make-valstr (make-scheme (scheme-vars scheme) type)
+                     (valstr-status valstr) (valstr-id valstr)))))
 
 (defun realise-ve (ve phi)
-  (loop for (name . valstr) in ve
-        collect (cons name (realise-valstr valstr phi))))
+  (map-bindings (lambda (valstr) (realise-valstr valstr phi)) ve))
+
+(defun realise-tystr (tystr phi)
+  (let ((tyfcn (realise-tyfcn (tystr-tyfcn tystr) phi))
+        (ve (realise-ve (tystr-ve tystr) phi)))
+    (if (and (eq tyfcn (tystr-tyfcn tystr)) (eq ve (tystr-ve tystr)))
+        tystr
+        (make-tystr tyfcn ve (tystr-kind tystr)))))
 
 (defun realise-env (env phi)
-  "phi(ENV), sharing nothing that phi changes."
-  (if (zerop (hash-table-count phi))
-      env
-      (make-env (realise-ve (env-ve env) phi)
-                (loop for (name . tystr) in (env-te env)
-                      collect (cons name (make-tystr (realise-tyfcn (tystr-tyfcn tystr) phi)
-                                                     (realise-ve (tystr-ve tystr) phi)
-                                                     (tystr-kind tystr))))
-                (loop for (name . sub) in (env-se env)
-                      collect (cons name (realise-env sub phi))))))
+  "phi(ENV), sharing what phi leaves alone."
+  (let ((done (make-hash-table :test 'eq)))
+    (labels ((walk (env)
+               (or (gethash env done)
+                   (setf (gethash env done) (realise env))))
+             (realise (env)
+               (let ((ve (realise-ve (env-ve env) phi))
+                     (te (map-bindings (lambda (tystr) (realise-tystr tystr phi)) (env-te env)))
+                     (se (map-bindings #'walk (env-se env))))
+                 (if (and (eq ve (env-ve env)) (eq te (env-te env)) (eq se (env-se env)))
+                     env
+                     (make-env ve te se)))))
+      (if (zerop (hash-table-count phi))
+          env
+          (walk env)))))
 
 ;;;; Renaming
 
@@ -211,34 +257,100 @@ monomorphic value polymorphic (HaMLet test undetermined3)."
                          (scheme->string (valstr-scheme valstr))
                          (scheme->string (valstr-scheme sig-valstr)))))))
 
+;;; An environment that matches a signature is mostly what the signature
+;;; says, type for type.  Taking those parts from the environment itself,
+;;; and not from the signature's copy, keeps one copy of a structure that is
+;;; matched again and again.
+
+(defun same-type-p (type1 type2 vars1 vars2)
+  "Is TYPE1 with VARS1 for its bound variables TYPE2 with VARS2?"
+  (let ((type1 (repr type1)) (type2 (repr type2)))
+    (flet ((same (type1 type2) (same-type-p type1 type2 vars1 vars2)))
+      (cond ((and (eq type1 type2) (or (eq vars1 vars2) (tvar-p type1)))
+             (or (eq vars1 vars2) (eql (position type1 vars1) (position type2 vars2))))
+            ((or (tvar-p type1) (tvar-p type2))
+             (let ((position (position type1 vars1)))
+               (and position (eql position (position type2 vars2)))))
+            ((not (eq (car type1) (car type2))) nil)
+            (t (ecase (car type1)
+                 (:con (and (eq (second type1) (second type2))
+                            (= (length type1) (length type2))
+                            (every #'same (cddr type1) (cddr type2))))
+                 (:arrow (every #'same (cdr type1) (cdr type2)))
+                 (:record (and (null (third type1)) (null (third type2))
+                               (= (length (second type1)) (length (second type2)))
+                               (every (lambda (field1 field2)
+                                        (and (equal (car field1) (car field2))
+                                             (same (cdr field1) (cdr field2))))
+                                      (second type1) (second type2))))))))))
+
+(defun same-scheme-p (scheme1 scheme2)
+  (let ((vars1 (scheme-vars scheme1)) (vars2 (scheme-vars scheme2)))
+    (and (= (length vars1) (length vars2))
+         (every (lambda (var1 var2) (eq (tvar-equality var1) (tvar-equality var2)))
+                vars1 vars2)
+         (same-type-p (scheme-type scheme1) (scheme-type scheme2) vars1 vars2))))
+
+(defun adopt-valstr (valstr actual ids)
+  (cond ((null actual) valstr)
+        (t (let ((exceptionp (and (eq (valstr-status valstr) :e)
+                                  (eq (valstr-status actual) :e))))
+             (when exceptionp
+               (setf (gethash (valstr-id valstr) ids) (valstr-id actual)))
+             (cond ((and (eq (valstr-status valstr) (valstr-status actual))
+                         (same-scheme-p (valstr-scheme valstr) (valstr-scheme actual)))
+                    actual)
+                   (exceptionp (make-valstr (valstr-scheme valstr) :e (valstr-id actual)))
+                   (t valstr))))))
+
+(defun adopt-tystr (tystr actual)
+  (flet ((same-constructor-p (entry1 entry2)
+           (and (string= (car entry1) (car entry2))
+                (eq (valstr-status (cdr entry1)) (valstr-status (cdr entry2)))
+                (same-scheme-p (valstr-scheme (cdr entry1)) (valstr-scheme (cdr entry2))))))
+    (let ((params1 (tyfcn-params (tystr-tyfcn tystr)))
+          (params2 (and actual (tyfcn-params (tystr-tyfcn actual)))))
+      (if (and actual
+               (eq (tystr-kind tystr) (tystr-kind actual))
+               (= (length params1) (length params2))
+               (same-type-p (tyfcn-body (tystr-tyfcn tystr)) (tyfcn-body (tystr-tyfcn actual))
+                            params1 params2)
+               (= (length (tystr-ve tystr)) (length (tystr-ve actual)))
+               (every #'same-constructor-p (tystr-ve tystr) (tystr-ve actual)))
+          actual
+          tystr))))
+
 (defun adopt-exception-ids (sig-env env &optional (ids (make-hash-table :test 'equal)))
   "SIG-ENV with each exception taking the identity of the exception of the
 same name in ENV, which matches it; IDS maps each replaced identity to its
 replacement.  An exception is generative at its declaration, not at a
 specification (Definition rules 31 and 73): two structures matched
-against one signature keep their exceptions apart."
-  (values
-   (make-env (loop for (vid . valstr) in (env-ve sig-env)
-                   collect (let ((actual (cdr (assoc vid (env-ve env) :test #'string=))))
-                             (cons vid
-                                   (if (and actual
-                                            (eq (valstr-status valstr) :e)
-                                            (eq (valstr-status actual) :e))
-                                       (progn (setf (gethash (valstr-id valstr) ids)
-                                                    (valstr-id actual))
-                                              (make-valstr (valstr-scheme valstr) :e
-                                                           (valstr-id actual)))
-                                       valstr))))
-             (env-te sig-env)
-             (loop for (strid . sub) in (env-se sig-env)
-                   collect (cons strid
-                                 (let ((actual (env-lookup-strid env strid)))
-                                   (if actual
-                                       (adopt-exception-ids sub actual ids)
-                                       sub))))
-             (env-g sig-env)
-             (env-f sig-env))
-   ids))
+against one signature keep their exceptions apart.  What is the same in both
+is ENV's own."
+  (flet ((adopt (bindings actuals function)
+           (let ((new (loop for binding in bindings
+                            for (name . value) = binding
+                            collect (let* ((actual (assoc name actuals :test #'string=))
+                                           (new (funcall function value (cdr actual))))
+                                      (cond ((and actual (eq new (cdr actual))
+                                                  (string= name (car actual)))
+                                             actual)
+                                            ((eq new value) binding)
+                                            (t (cons name new)))))))
+             (if (and (= (length new) (length actuals)) (every #'eq new actuals))
+                 actuals
+                 new))))
+    (let ((ve (adopt (env-ve sig-env) (env-ve env)
+                     (lambda (valstr actual) (adopt-valstr valstr actual ids))))
+          (te (adopt (env-te sig-env) (env-te env) #'adopt-tystr))
+          (se (adopt (env-se sig-env) (env-se env)
+                     (lambda (sub actual)
+                       (if actual (adopt-exception-ids sub actual ids) sub)))))
+      (values (if (and (eq ve (env-ve env)) (eq te (env-te env)) (eq se (env-se env))
+                       (eq (env-g sig-env) (env-g env)) (eq (env-f sig-env) (env-f env)))
+                  env
+                  (make-env ve te se (env-g sig-env) (env-f sig-env)))
+              ids))))
 
 (defun match-sig (env sig node)
   "Match ENV against signature SIG (HaMLet Sig.match): returns phi of SIG's

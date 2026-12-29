@@ -1647,6 +1647,42 @@ structure X = R (type t = int) structure Z = R3 (type t = int);
 val _ = print (X.f (Sequent.mk 4) ^ Z.f (Z.g (Sequent.mk 4)) ^ \"\\n\");
 val _ = print ((case Z.g (Sequent.mk 4) of Z.>> (_, 5) => \"ok\" | _ => \"bad\") ^ (case Z.g (Sequent.mk 4) of Sequent.>> (_, 5) => \"ok\" | _ => \"bad\") ^ \"\\n\");"))))
 
+(test constructors-hidden-in-a-substructure-stay-hidden
+  ;; MLton: Region.Wrap's T is not Longid's, whatever opens Region.Wrap.
+  (is (string= (lines "2 A")
+               (run-sml
+   "signature REGION = sig type t structure Wrap : sig type 'a t val node : 'a t -> 'a val mk : 'a -> 'a t end end
+structure Region : REGION = struct
+  datatype t = R
+  structure Wrap = struct datatype 'a t = T of {node : 'a} | A fun node (T {node}) = node | node A = raise Match fun mk x = T {node = x} end
+end"
+   "functor Longid (S : sig type id end) = struct
+  datatype node = T of {ids : S.id list, id : S.id}
+  datatype a = A of string
+  structure Wrap = Region.Wrap
+  open Wrap
+  fun long (ids, id) = mk (T {ids = ids, id = id})
+  val a = A \"A\"
+end"
+   "structure X = Longid (type id = int)
+val X.T {id, ...} = X.node (X.long ([1], 2))
+val X.A a = X.a
+val () = print (Int.toString id ^ \" \" ^ a ^ \"\\n\")"))))
+
+(test functors-applied-in-functors-are-those-of-the-declaration
+  ;; MLton has several functors Shrink, TypeCheck and Simplify.
+  (let ((old "functor F (S : sig end) = struct val x = \"old\" end
+structure T = struct val y = \"old\" end
+functor G (S : sig end) = struct structure I = F (S) val x = I.x ^ T.y end
+functor F (S : sig end) = struct structure I = F (S) val x = \"new\" ^ I.x end")
+        (new "functor F (S : sig end) = struct structure I = F (S) val x = \"newer\" ^ I.x end
+structure T = struct val y = \"new\" end")
+        (use "structure H = G (struct end) structure F = F (struct end)
+val () = print (H.x ^ \" \" ^ F.x ^ \"\\n\")"))
+    (is (string= (lines "oldold newernewold") (run-sml old new use)))
+    (is (string= (lines "oldold newernewold")
+                 (run-sml (format nil "~A~%~A~%~A" old new use))))))
+
 (test rebound-basis-names-in-later-units
   ;; Names whose basis binding the compiler knows are not special.
   (let ((definitions "structure Int = struct open Int fun toString (_ : int) = \"mine\" end

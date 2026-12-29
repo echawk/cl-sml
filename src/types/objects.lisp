@@ -163,7 +163,11 @@ variables that unification has linked to further fields."
                (cond ((tvar-p target) (setf row target) (return))
                      (t (setf fields (append fields (second target))
                               row (third target))))))
-    (values (sort-fields fields) (and row (repr row)))))
+    (values (if (loop for (field next) on fields
+                      always (or (null next) (label< (car field) (car next))))
+                fields
+                (sort-fields fields))
+            (and row (repr row)))))
 
 ;;;; Type schemes [Section 4.5]
 

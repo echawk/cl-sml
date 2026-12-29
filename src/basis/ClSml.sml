@@ -22,6 +22,23 @@ sig
 
   (* What the host says of itself, as Posix.ProcEnv.uname lists it. *)
   val uname : unit -> (string * string) list
+
+  (* Processes.  start (program, arguments, pipes) starts one: a program
+   * without a slash is looked for in PATH, and pipes says whether its standard
+   * input and output are pipes, for the function pipes, or this process's.
+   * Its process id. *)
+  structure Process :
+  sig
+    val start : string * string list * bool -> int
+    val pipes : int -> TextIO.instream * TextIO.outstream
+    val children : unit -> int list
+    val ended : int -> bool
+    (* Wait for the end of a process: its exit code. *)
+    val wait : int -> int
+    val kill : int * int -> unit
+    val exitCode : OS.Process.status -> int
+    val status : int -> OS.Process.status
+  end
 end =
 struct
   fun pointerEq p = (use{b = "General.pointerEq"} : 'a * 'a -> bool) p
@@ -29,4 +46,15 @@ struct
   val ioDesc = OSIORep.ofInt
   fun exitNow n = (use{b = "OS.Process.terminate"} : int -> 'a) n
   val uname = use{b = "ClSml.uname"} : unit -> (string * string) list
+  structure Process =
+  struct
+    val start = use{b = "ClSml.startProcess"} : string * string list * bool -> int
+    val pipes = use{b = "ClSml.processPipes"} : int -> TextIO.instream * TextIO.outstream
+    val children = use{b = "ClSml.childProcesses"} : unit -> int list
+    val ended = use{b = "ClSml.waitedProcess"} : int -> bool
+    val wait = use{b = "ClSml.waitProcess"} : int -> int
+    val kill = use{b = "ClSml.signalProcess"} : int * int -> unit
+    val exitCode = use{b = "ClSml.identity"} : OS.Process.status -> int
+    val status = use{b = "ClSml.identity"} : int -> OS.Process.status
+  end
 end;
