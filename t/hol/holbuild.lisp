@@ -14,7 +14,7 @@
   (:use #:cl #:cl-sml)
   (:export #:need #:*hol* #:*package-name* #:*loaded* #:run-sml #:generate-sources
            #:index-sources #:build-theory #:*verbose* #:*work* #:*directories*
-           #:load-hol))
+           #:load-hol #:make-theories))
 
 (in-package #:cl-sml-hol)
 
@@ -321,6 +321,26 @@ later files declare constructors and infixes at top level."
     (dolist (file (source-files (merge-pathnames (format nil "~A/" directory) *hol*)))
       (load-file file))))
 
+(defvar *mentions* (make-hash-table :test 'equal)
+  "File -> the structures and the signatures it needs from other files.")
+
+(defun mentions (file)
+  "The structures and the signatures, two lists, that FILE needs from others."
+  (let ((key (namestring file)))
+    (values-list
+     (or (gethash key *mentions*)
+         (setf (gethash key *mentions*)
+               (let ((tokens (tokens (file-text file))))
+                 (multiple-value-bind (structures signatures) (references tokens)
+                   (multiple-value-bind (own-structures own-signatures) (definitions tokens)
+                     (setf own-structures (union own-structures (local-structures tokens) :test #'string=))
+                     (list (reverse (set-difference structures own-structures :test #'string=))
+                           (set-difference signatures own-signatures :test #'string=))))))))))
+
+(defvar *plan-only* nil
+  "True while NEED only finds out what it would load: nothing is loaded, but
+*LOADED* gets the files' names.")
+
 (defun load-file (file)
   "Load FILE after the modules it mentions."
   (let ((key (namestring file)) (*loading* *loading*))
@@ -342,19 +362,15 @@ later files declare constructors and infixes at top level."
       ;; X.sig, then what X.sml mentions.
       (let ((signature (make-pathname :type "sig" :defaults file)))
         (when (and (not (equal (pathname-type file) "sig")) (probe-file signature)) (load-file signature)))
-      (let ((tokens (tokens (file-text file))))
-        (multiple-value-bind (structures signatures) (references tokens)
-          (multiple-value-bind (own-structures own-signatures) (definitions tokens)
-            (setf own-structures (union own-structures (local-structures tokens) :test #'string=))
-            (dolist (name (set-difference signatures own-signatures :test #'string=))
-              (need-in *signatures* name))
-            (dolist (name (reverse (set-difference structures own-structures :test #'string=)))
-              (need-in *structures* name)))))
-      (note "~A" (enough-namestring file *hol*))
-      (let ((start (get-internal-real-time)))
-        (load-sml-file (translated (patched file)) :package *package-name*)
-        (let ((seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
-          (when (> seconds 5) (note "  ~,1F s" seconds))))
+      (multiple-value-bind (structures signatures) (mentions file)
+        (dolist (name signatures) (need-in *signatures* name))
+        (dolist (name structures) (need-in *structures* name)))
+      (unless *plan-only*
+        (note "~A" (enough-namestring file *hol*))
+        (let ((start (get-internal-real-time)))
+          (load-sml-file (translated (patched file)) :package *package-name*)
+          (let ((seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+            (when (> seconds 5) (note "  ~,1F s" seconds)))))
       (setf (gethash key *loaded*) :loaded))))
 
 (defun need-in (table name)
@@ -379,20 +395,27 @@ later files declare constructors and infixes at top level."
   (merge-pathnames (format nil "theories/.hol/objs/~A.~A" name type) *work*))
 
 (defun load-references (file)
-  (let ((tokens (tokens (file-text file))))
-    (multiple-value-bind (structures signatures) (references tokens)
-      (dolist (name signatures) (need-in *signatures* name))
-      (dolist (name (reverse (set-difference structures (local-structures tokens) :test #'string=)))
-        (need-in *structures* name)))))
+  (multiple-value-bind (structures signatures) (mentions file)
+    (dolist (name signatures) (need-in *signatures* name))
+    (dolist (name structures) (need-in *structures* name))))
 
-(defun run-script (script)
-  "Run SCRIPT, for its files, in a fork of this process; true if it succeeds."
+(defun load-for-script (script)
+  "Load what SCRIPT needs to run; the file to run."
+  (need-in *structures* "HolKernel")
+  (load-references script)
   (need-in *structures* "HOL_Interactive")
-  (let ((source (translated (patched script)))
-        (directory (ensure-directories-exist (merge-pathnames "theories/" *work*))))
+  (let ((source (translated (patched script))))
     ;; What HOL's syntax stands for: Definition ... End mentions TotalDefn,
     ;; CoInductive ... End CoIndDefLib.
     (load-references source)
+    source))
+
+(defun run-script (script source)
+  "Run SCRIPT, translated to SOURCE, for its files, in a fork of this
+process; true if it succeeds."
+  (note "proving ~A" (enough-namestring script *hol*))
+  (let ((directory (ensure-directories-exist (merge-pathnames "theories/" *work*)))
+        (start (get-internal-real-time)))
     (finish-output) (finish-output *error-output*)
     (let ((child (sb-posix:fork)))
       (when (zerop child)
@@ -408,7 +431,14 @@ later files declare constructors and infixes at top level."
                  (error () nil))
             (finish-output)
             (sb-ext:exit :code status :abort t))))
-      (zerop (sb-posix:wexitstatus (nth-value 1 (sb-posix:waitpid child 0)))))))
+      (prog1 (zerop (sb-posix:wexitstatus (nth-value 1 (sb-posix:waitpid child 0))))
+        (note "  ~,1F s" (/ (- (get-internal-real-time) start) internal-time-units-per-second))))))
+
+(defun theory-made-p (name)
+  (probe-file (theory-file name "sml")))
+
+(defvar *planned-theories* nil
+  "While *PLAN-ONLY*: the theories needed that are not made, the last first.")
 
 (defun build-theory (name)
   "Make the theory NAME, `fooTheory', unless its files are there, and load it."
@@ -416,15 +446,14 @@ later files declare constructors and infixes at top level."
     (unless (gethash key *loaded*)
       (setf (gethash key *loaded*) :loading)
       (need-in *structures* "HolKernel")
-      (load-references script)
-      (unless (probe-file (theory-file name "sml"))
-        (note "proving ~A" (enough-namestring script *hol*))
-        (let ((start (get-internal-real-time)))
-          (unless (run-script script)
-            (error "~A failed" (enough-namestring script *hol*)))
-          (note "  ~,1F s" (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
-      (dolist (type '("sig" "sml"))
-        (load-file (theory-file name type)))
+      (unless (theory-made-p name)
+        (let ((source (load-for-script script)))
+          (cond (*plan-only* (push name *planned-theories*))
+                ((not (run-script script source))
+                 (error "~A failed" (enough-namestring script *hol*))))))
+      (when (theory-made-p name)
+        (dolist (type '("sig" "sml"))
+          (load-file (theory-file name type))))
       (setf (gethash key *loaded*) :loaded))))
 
 (defun directory-theories (directory)
@@ -500,3 +529,129 @@ made before (in .cache/hol/theories/) are loaded, not proved again."
   ;; elsewhere mention it.
   (need "Parse" "boolpp" "TexTokenMap" "GrammarSpecials" "boolLib")
   (apply #'need names))
+
+;;; Proving theories apart.  A proof sees every theory that its process has
+;;; loaded: srw_ss () has their simplifications and the parser their
+;;; constants.  Holmake proves each theory in a process that has loaded what
+;;; its script mentions and no more, and HOL's scripts count on that.  To load
+;;; so much anew for each would take hours.  Instead, processes that have
+;;; loaded what one script needs wait to be forked for others that need all
+;;; of it and more.
+
+(defun copy-table (table)
+  (let ((copy (make-hash-table :test (hash-table-test table) :size (hash-table-count table))))
+    (maphash (lambda (key value) (setf (gethash key copy) value)) table)
+    copy))
+
+(defmacro planning (&body body)
+  "The files that would be loaded after BODY, a table."
+  `(let ((*loaded* (copy-table *loaded*)) (*plan-only* t))
+     ,@body
+     *loaded*))
+
+(defun theories-to-make (names)
+  "The theories not made yet that the modules NAMES need, in an order in
+which they can be made."
+  (let ((*planned-theories* nil))
+    (planning (apply #'need names))
+    (reverse *planned-theories*)))
+
+(defstruct process id loaded in out)
+
+(defun fifo (id direction)
+  (namestring (merge-pathnames (format nil "processes/~D.~A" id direction) *work*)))
+
+(defun fork-process (from id)
+  "Have FROM, a process or NIL for this one, fork the process ID."
+  (dolist (direction '("in" "out"))
+    (let ((name (fifo id direction)))
+      (ensure-directories-exist name)
+      (when (probe-file name) (delete-file name))
+      (sb-posix:mkfifo name #o600)))
+  (if from
+      (tell from "~D" id)
+      (progn (finish-output)
+             (when (zerop (sb-posix:fork)) (serve id))))
+  (make-process :id id
+                :in (open (fifo id "in") :direction :output :if-exists :append)
+                :out (open (fifo id "out"))))
+
+(defun tell (process control &rest arguments)
+  (format (process-in process) "~?~%" control arguments)
+  (finish-output (process-in process)))
+
+(defun serve (id)
+  "The process ID: do what the lines of its fifo say.  A number is the
+process to fork; (load NAME) loads what the theory's script needs; (prove
+NAME) runs it; both answer T or NIL."
+  (with-open-file (in (fifo id "in"))
+    (with-open-file (out (fifo id "out") :direction :output :if-exists :append)
+      (loop
+        (let ((command (let ((*package* (find-package '#:cl-sml-hol))) (read in nil '(quit)))))
+          ;; Those it forked and that have ended.
+          (ignore-errors (loop until (eql 0 (sb-posix:waitpid -1 sb-posix:wnohang))))
+          (if (integerp command)
+              (progn (finish-output)
+                     (when (zerop (sb-posix:fork)) (serve command)))
+              (destructuring-bind (operation &optional name) command
+                (when (eq operation 'quit)
+                  (sb-ext:exit :code 0 :abort t))
+                (print (handler-case
+                           (let ((script (script-of name)))
+                             (if (eq operation 'load)
+                                 (progn (load-for-script script) t)
+                                 (run-script script (translated (patched script)))))
+                         (error (condition)
+                           (note "~A: ~A" name condition)
+                           nil))
+                       out)
+                (finish-output out))))))))
+
+(defun subtable-p (a b)
+  (and (<= (hash-table-count a) (hash-table-count b))
+       (loop for key being the hash-keys of a always (nth-value 1 (gethash key b)))))
+
+(defun make-theories (names &key (processes 6))
+  "Make the theories that the modules NAMES need, each in a process that has
+loaded what its script mentions and no more; the theories that could not be
+made.  Up to PROCESSES processes wait to be forked."
+  (index-sources)
+  (let* ((id 0)
+         (first (let ((process (fork-process nil 0)))
+                  (setf (process-loaded process) (copy-table *loaded*))
+                  process))
+         (waiting nil) (failed nil))
+    (dolist (name (theories-to-make names))
+      (let* ((script (script-of name))
+             (loaded nil)
+             (missing (let ((*planned-theories* nil))
+                        (setf loaded (planning (load-for-script script)))
+                        *planned-theories*)))
+        (if missing
+            (progn (note "~A needs ~{~A~^, ~}, which failed" name missing)
+                   (push name failed))
+            (let* ((from (or (first (sort (remove-if-not (lambda (process)
+                                                           (subtable-p (process-loaded process) loaded))
+                                                         waiting)
+                                          #'> :key (lambda (process)
+                                                     (hash-table-count (process-loaded process)))))
+                             first))
+                   (process (fork-process from (incf id))))
+              (setf (process-loaded process) loaded)
+              (note "~A: ~D files, ~D of them from process ~D" name (hash-table-count loaded)
+                    (hash-table-count (process-loaded from)) (process-id from))
+              (flet ((ask (operation)
+                       (tell process "(~A ~S)" operation name)
+                       (read (process-out process) nil nil)))
+                (unless (and (ask "load") (ask "prove") (theory-made-p name))
+                  (note "FAILED ~A" name)
+                  (push name failed)))
+              ;; The one used last comes first.
+              (setf waiting (cons process (if (eq from first) waiting (cons from (remove from waiting)))))
+              (when (> (length waiting) processes)
+                (let ((old (first (last waiting))))
+                  (setf waiting (butlast waiting))
+                  (tell old "(quit)")
+                  (close (process-in old)) (close (process-out old))))))))
+    (dolist (process (cons first waiting)) (tell process "(quit)"))
+    (reverse failed)))

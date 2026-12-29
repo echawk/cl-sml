@@ -912,7 +912,7 @@ with the structures of DECS before it."
                    structures (append (ldiff all inner) structures)))))
         (otherwise
          (setf members (append (declaration-direct-bound-names dec) members)))))
-    (values (remove-duplicates (nreverse members) :test #'string=)
+    (values (remove-duplicates (nreverse members) :test #'equal)
             structures)))
 
 (defun compile-structure-alias-form (structure-name member-name)
@@ -3181,9 +3181,15 @@ the member as a constructor, to the variable that holds its tag.")
     (setf (gethash variable *functor-scope-variables*) t))
   variable)
 
+(defvar *functor-member-origins* nil
+  "While a functor body is compiled: a table from the variable of a member of
+a structure known by its value to (functor-value . qualified member name).")
+
 (defun functor-value-member-variable (value name)
   (or (gethash name (functor-value-table value))
       (let ((variable (note-functor-scope-variable (make-symbol name))))
+        (when *functor-member-origins*
+          (setf (gethash variable *functor-member-origins*) (cons value name)))
         (push name (functor-value-order value))
         (when *functor-scope-tags*
           (setf (gethash variable *functor-scope-tags*) t))
@@ -3200,6 +3206,50 @@ tags of those that it matches against."
                    ,(functor-value-variable value) ,name))
         when (and tag (not (eq tag t)))
           collect `(,tag (sml-constructor-value-tag ,variable))))
+
+(defvar *functor-member-lets* nil
+  "While a functor body is compiled: the LET* forms that bind members of
+structures known by their value, the innermost first.")
+
+(defun functor-member-let (bindings ignorable body)
+  "A LET* of BINDINGS, whose forms have no effect but for those of variables
+in IGNORABLE, around BODY.  PRUNE-FUNCTOR-MEMBER-LETS drops what is unused."
+  (let ((form `(let* ,bindings
+                 (declare (ignorable ,@(mapcar #'first bindings)))
+                 ,body)))
+    (push (cons form ignorable) *functor-member-lets*)
+    form))
+
+(defun prune-functor-member-lets (form)
+  "Drop the bindings that FORM, a functor's, does not use from the LET*s of
+*FUNCTOR-MEMBER-LETS* in it.  An instance of a functor may have thousands of
+members, of which the body mentions a few."
+  (let ((lets (make-hash-table :test #'eq))
+        (uses (make-hash-table :test #'eq)))
+    (loop for (let) in *functor-member-lets* do (setf (gethash let lets) t))
+    (labels ((note (form change)
+               (loop while (consp form)
+                     do (when (gethash form lets)
+                          (loop for (nil value) in (second form)
+                                do (note value change))
+                          (setf form (cdddr form)))
+                        (let ((part (pop form)))
+                          (cond ((consp part) (note part change))
+                                ((and (symbolp part) part (null (symbol-package part)))
+                                 (incf (gethash part uses 0) change)))))))
+      (note form 1)
+      ;; An inner form may use the variables of those around it, and a
+      ;; binding those before it.
+      (loop for (let . needed) in (reverse *functor-member-lets*)
+            do (let ((kept nil))
+                 (dolist (binding (reverse (second let)))
+                   (destructuring-bind (variable value) binding
+                     (if (or (plusp (gethash variable uses 0)) (member variable needed))
+                         (push binding kept)
+                         (note value -1))))
+                 (setf (second let) kept
+                       (third let) `(declare (ignorable ,@(mapcar #'first kept)))))))
+    form))
 
 (defun functor-value-known-members (value path)
   "The names, relative to substructure PATH, of the members of VALUE known
@@ -3352,20 +3402,55 @@ the functor body being compiled."
   (let ((entry (assoc (functor-scope-long-name-variable name) *functor-scope-exceptions*)))
     (and entry (list :payloadp (cdr entry)))))
 
+(defun first-by-name (entries)
+  "ENTRIES, lists whose first elements are names, or pairs, but for those
+whose name an earlier one has."
+  (let ((seen (make-hash-table :test #'equal)))
+    (remove-if (lambda (entry)
+                 (or (gethash (first entry) seen)
+                     (progn (setf (gethash (first entry) seen) t) nil)))
+               entries)))
+
+(defun opened-member-p (name variable opened)
+  "Is VARIABLE what NAME finds in OPENED, the descriptors of the structures
+that a structure opened, the newest first?"
+  (destructuring-bind (&optional value . member) (gethash variable *functor-member-origins*)
+    (when value
+      (dolist (descriptor opened nil)
+        (if (eq (first descriptor) :value)
+            (let ((full-name (qualify-sml-name (third descriptor) name)))
+              (when (gethash full-name (functor-value-table (second descriptor)))
+                (return (and (eq (second descriptor) value) (string= full-name member)))))
+            (when (functor-scope-opened-structure (list descriptor) name nil)
+              (return nil)))))))
+
+(defun functor-scope-members-form (members opened)
+  "A form for the alist of MEMBERS, name -> variable, of a structure that
+opened OPENED.  Those that opening gives it are left out.  Others taken from a
+structure known by its value are looked up in it by name when the structure is
+made: a functor's argument may have thousands."
+  (let ((own nil) (taken nil))
+    (loop for (name . variable) in (first-by-name members)
+          for (value . member) = (gethash variable *functor-member-origins*)
+          do (cond ((null value) (push `(cons ,name ,variable) own))
+                   ((opened-member-p name variable opened))
+                   (t (push (if (string= name member) name (cons name member))
+                            (getf taken value)))))
+    (let ((own `(list ,@(nreverse own))))
+      (if taken
+          `(append ,own
+                   ,@(loop for (value names) on taken by #'cddr
+                           collect `(sml-structure-members-named
+                                     ,(functor-value-variable value) ',names)))
+          own))))
+
 (defun functor-scope-structure-form (descriptor)
   "A form for the value of the structure DESCRIPTOR describes."
   (ecase (first descriptor)
     (:lexical
      `(make-sml-structure
-       (list ,@(loop for (name . variable) in (remove-duplicates (second descriptor)
-                                                                 :key #'car
-                                                                 :test #'string=
-                                                                 :from-end t)
-                     collect `(cons ,name ,variable)))
-       (list ,@(loop for (name . substructure) in (remove-duplicates (third descriptor)
-                                                                     :key #'car
-                                                                     :test #'string=
-                                                                     :from-end t)
+       ,(functor-scope-members-form (second descriptor) (fourth descriptor))
+       (list ,@(loop for (name . substructure) in (first-by-name (third descriptor))
                      collect `(cons ,name ,(functor-scope-structure-form substructure)))
              ,@(loop for opened in (fourth descriptor)
                      collect `(cons "" ,(functor-scope-structure-form opened))))))
@@ -3397,7 +3482,7 @@ NAMES (or FORM when NAMES is :ALL)."
   "The (name type constructor-status) of the members of the structure DESCRIPTOR
 describes, as far as they are known at compile time, the names qualified by
 PREFIX."
-  (remove-duplicates
+  (first-by-name
    (ecase (first descriptor)
      (:lexical
       (append
@@ -3426,8 +3511,7 @@ PREFIX."
                           (qualify-sml-name (second descriptor) name))
             collect (list (qualify-sml-name prefix name)
                           (or (lookup-sml-binding-type symbol) :unknown)
-                          (global-constructor-status symbol)))))
-   :key #'first :test #'string= :from-end t))
+                          (global-constructor-status symbol)))))))
 
 (defun restrict-functor-scope-structure (descriptor names)
   "The :lexical DESCRIPTOR restricted to NAMES, the members a signature
@@ -3436,28 +3520,36 @@ Members of opened structures that NAMES lists become members of their own."
   (if (eq names :all)
       descriptor
       (destructuring-bind (members substructures opened) (rest descriptor)
-        (flet ((member-name-p (name)
-                 (member name names :test #'string=))
-               (substructure-name-p (name)
-                 (let ((prefix (format nil "~A." name)))
-                   (some (lambda (export) (string-prefix-p prefix export)) names))))
-          (let ((kept-members (remove-if-not #'member-name-p members :key #'car))
-                (kept-substructures (remove-if-not #'substructure-name-p substructures
-                                                   :key #'car)))
-            (when opened
-              (dolist (name names)
-                (let ((dot (position #\. name)))
-                  (if dot
-                      (let ((head (subseq name 0 dot)))
-                        (unless (assoc head kept-substructures :test #'string=)
-                          (let ((substructure (functor-scope-substructure descriptor head)))
-                            (when substructure
-                              (push (cons head substructure) kept-substructures)))))
-                      (unless (assoc name kept-members :test #'string=)
-                        (let ((variable (functor-scope-member descriptor name)))
-                          (when variable
-                            (push (cons name variable) kept-members))))))))
-            (list :lexical kept-members kept-substructures nil))))))
+        (let ((members (first-by-name members))
+              (wanted (make-hash-table :test #'equal))
+              (bound (make-hash-table :test #'equal)))
+          ;; The names of NAMES, and the heads of its long names, dotted.
+          (dolist (name names)
+            (setf (gethash name wanted) t)
+            (let ((dot (position #\. name)))
+              (when dot (setf (gethash (subseq name 0 (1+ dot)) wanted) t))))
+          (loop for (name) in members do (setf (gethash name bound) t))
+          (flet ((member-name-p (name)
+                   (gethash name wanted))
+                 (substructure-name-p (name)
+                   (gethash (format nil "~A." name) wanted)))
+            (let ((kept-members (remove-if-not #'member-name-p members :key #'car))
+                  (kept-substructures (remove-if-not #'substructure-name-p substructures
+                                                     :key #'car)))
+              (when opened
+                (dolist (name names)
+                  (let ((dot (position #\. name)))
+                    (if dot
+                        (let ((head (subseq name 0 dot)))
+                          (unless (assoc head kept-substructures :test #'string=)
+                            (let ((substructure (functor-scope-substructure descriptor head)))
+                              (when substructure
+                                (push (cons head substructure) kept-substructures)))))
+                        (unless (gethash name bound)
+                          (let ((variable (functor-scope-member descriptor name)))
+                            (when variable
+                              (push (cons name variable) kept-members))))))))
+              (list :lexical kept-members kept-substructures nil)))))))
 
 (defun functor-scope-signature-names (sigexp &optional dec)
   "The members a structure ascribed SIGEXP (or, when the static checker
@@ -3826,18 +3918,18 @@ returns, and its members are bound when the body refers to them."
           (let ((body (funcall continuation
                                (functor-scope-bind-structure scope name
                                                              (list :value value "")))))
-            `(let* ((,(functor-value-variable value)
-                      ,(restrict-structure-value-form
-                        `(apply-sml-functor
-                          ,(target-sml-package-name) ,functor-name ,argument-form
-                          (format nil "~A.~A" ,*functor-scope-instance-name*
-                                  ,(qualify-sml-name (functor-scope-path scope) name)))
-                        (with-functor-scope (scope)
-                          (functor-scope-signature-names (getf (cddddr dec) :sigexp) dec))))
-                    ,@(functor-value-bindings value))
-               (declare (ignorable ,(functor-value-variable value)
-                                   ,@(mapcar #'first (functor-value-bindings value))))
-               ,body))))))
+            (functor-member-let
+             `((,(functor-value-variable value)
+                ,(restrict-structure-value-form
+                  `(apply-sml-functor
+                    ,(target-sml-package-name) ,functor-name ,argument-form
+                    (format nil "~A.~A" ,*functor-scope-instance-name*
+                            ,(qualify-sml-name (functor-scope-path scope) name)))
+                  (with-functor-scope (scope)
+                    (functor-scope-signature-names (getf (cddddr dec) :sigexp) dec))))
+               ,@(functor-value-bindings value))
+             (list (functor-value-variable value))
+             body))))))
 
 (defun functor-parameter-scope (ast argument lexical-env local-exceptions)
   "The environment, local exceptions and structures of the body of functor
@@ -3886,6 +3978,8 @@ its argument to the value of the structure it builds (see above)."
          (*functor-scope-variables* (make-hash-table :test #'eq))
          (*functor-scope-tags* (make-hash-table :test #'eq))
          (*functor-scope-instance-name* instance-name)
+         (*functor-member-lets* nil)
+         (*functor-member-origins* (make-hash-table :test #'eq))
          (specs nil))
     (multiple-value-bind (env exceptions structures)
         (functor-parameter-scope ast argument lexical-env local-exceptions)
@@ -3920,9 +4014,8 @@ its argument to the value of the structure it builds (see above)."
             ,functor-name
             (lambda (,(functor-value-variable argument) ,instance-name)
               (declare (ignorable ,(functor-value-variable argument) ,instance-name))
-              (let* ,argument-bindings
-                (declare (ignorable ,@(mapcar #'first argument-bindings)))
-                ,body))))))))
+              ,(prune-functor-member-lets
+                (functor-member-let argument-bindings nil body)))))))))
 
 (defun compile-structure-application (ast local-exceptions lexical-env)
   "`structure S = F (A)' outside functor bodies: each member of the instance

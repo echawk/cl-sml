@@ -184,7 +184,7 @@ take it, so that threads do not interleave inside one operation.")
   (list (string-upcase (string package-name)) module-name))
 
 (defun normalize-sml-member-names (member-names)
-  (remove-duplicates (remove nil member-names) :test #'string=))
+  (remove-duplicates (remove nil member-names) :test #'equal))
 
 (defun register-sml-structure-members (package-name structure-name member-names)
   (setf (gethash (sml-module-key package-name structure-name) *sml-structure-members*)
@@ -222,7 +222,7 @@ take it, so that threads do not interleave inside one operation.")
 are known: MEMBER-SPECS are (name type constructorp) lists (see
 FUNCTOR-SCOPE-MEMBER-SPECS)."
   (setf (gethash (sml-module-key package-name functor-name) *sml-functor-members*)
-        (remove-duplicates (remove nil member-specs) :key #'first :test #'string=
+        (remove-duplicates (remove nil member-specs) :key #'first :test #'equal
                                                      :from-end t)))
 
 (defun lookup-sml-functor-member-specs (package-name functor-name)
@@ -414,6 +414,15 @@ missing when called."
     (if presentp
         value
         (make-sml-unresolved-functor-member name))))
+
+(defun sml-structure-members-named (structure names)
+  "The members NAMES of STRUCTURE, an alist from their names to their values.
+An element of NAMES may be (NAME . MEMBER), for MEMBER under the name NAME."
+  (loop for entry in names
+        for (name . member) = (if (consp entry) entry (cons entry entry))
+        for (value presentp) = (multiple-value-list (sml-structure-member structure member))
+        when presentp
+          collect (cons name value)))
 
 (defun sml-structure-member-names (structure)
   (let ((names nil))
