@@ -27,8 +27,8 @@
     - MLton: 172 of the 252 with an expected output give it, and all 117 of
       `regression/fail` are rejected.  ML Kit: 119 of 170.
     - Most others need what is not Standard ML or optional in the Basis:
-      `MLton.*` (threads, signals, finalizers, `size`), `Real32`, `Word5` and
-      the like, `INetSock`, `WideChar`, Kit's `prim` and regions, old Basis
+      `MLton.*` (threads, signals, finalizers, `size`), `Real32` (added since),
+      `Word5` and the like, `INetSock`, `WideChar`, Kit's `prim` and regions, old Basis
       names, or continuations thrown to twice.
     - Sizes and limits that the Basis leaves open: 63-bit int, 62-bit word,
       `Vector.maxLen`, `101.0` for `Real.toString 101.0` (MLton: `101`), `~0`.
@@ -134,15 +134,17 @@
     `IEEEReal.setRoundingMode` has only `TO_NEAREST` outside SBCL.
   - Compared name by name with the signatures in MLton's sources,
     2026-12-29: the required structures are complete.  Optional ones that
-    are missing: `Posix` and `Socket` (only what `src/compat/` has), `Unix`,
-    `Windows`, the network databases, `Wide*`, `Real32*`, the sizes of
+    are missing: `Posix` and `Socket` (only what `src/compat/` has), `Unix`
+    (in `src/compat/` only for programs to load), `Windows`, the network
+    databases, `Wide*`, the sizes of
     `Int<N>` and `Word<N>` other than 8, 16, 31, 32, 63 and 64, and the
     functors `StreamIO` and `ImperativeIO`.
   - `Word8Array.array`, `Word8Vector.vector` and the other monomorphic
     sequences are the polymorphic types at their element, where the Basis
     has abstract types: programs that confuse the two are accepted.
   - Since 2026-12-29: `LargeWord` is `Word64` and `SysWord` too;
-    `PackWord<N>{Big,Little}` and `PackReal{Big,Little}`; all of `OS`
+    `PackWord<N>{Big,Little}` and `PackReal{Big,Little}`; `Real32` with its
+    `PackReal32`, vectors and arrays; all of `OS`
     (`OS.IO` has the structure but nothing to poll); `PrimIO`, readers and
     writers; `BoolVector`, `IntArraySlice`, `RealArray2` and so on for nine
     types; characters are the 256

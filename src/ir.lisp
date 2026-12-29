@@ -625,26 +625,20 @@ COMPILE-LOCAL-DECLS-INTO-BODY)."
       (funcall body-function local-exceptions lexical-env)
       (let* ((dec (first decs))
              (extended-exceptions (extend-local-exceptions local-exceptions dec))
-             (dec-bindings (if (eq (car dec) :open)
-                               (open-shadowing-lexical-bindings dec lexical-env)
-                               (local-declaration-lexical-bindings dec)))
-             (open-symbol-bindings (local-open-symbol-bindings dec))
-             (open-constructor-bindings (local-open-constructor-bindings dec)))
+             (scope (multiple-value-list (local-declaration-scope dec lexical-env))))
         (ir-lower-declaration
          dec local-exceptions lexical-env
          (lambda ()
            (let ((*sml-binding-symbol-env*
-                   (append open-symbol-bindings *sml-binding-symbol-env*))
+                   (append (second scope) *sml-binding-symbol-env*))
                  (*sml-constructor-symbol-env*
-                   (append (local-datatype-constructor-bindings dec)
-                           open-constructor-bindings
-                           *sml-constructor-symbol-env*))
+                   (append (third scope) *sml-constructor-symbol-env*))
                  (*sml-local-constructor-arities*
                    (append (local-datatype-constructor-arities dec)
                            *sml-local-constructor-arities*)))
              (with-structure-scope ((declaration-structure-scope dec))
                (ir-lower-declarations (rest decs) extended-exceptions
-                                      (append dec-bindings lexical-env)
+                                      (append (first scope) lexical-env)
                                       body-function))))))))
 
 (defun ir-lower-val-binding (pat value bindings local-exceptions lexical-env body)
@@ -966,6 +960,7 @@ follows case by case)."
                       (setf (second node) (or (second node) type))
                       node)))))
            (:word (ir :const (or type (ir-base-type "word")) (second ast)))
+           (:real (ir :const (or type (ir-base-type "real")) (compile-real-constant ast)))
            (:ctor
             (cond ((string= (second ast) "true") (ir :const type t))
                   ((member (second ast) '("false" "nil") :test #'string=) (ir :const type nil))
@@ -2878,9 +2873,10 @@ since the census (by inlining), whose uses are not counted."
     (:overloaded
      (destructuring-bind (name tyname) (rest op)
        (or (member name '("<" ">" "<=" ">=") :test #'string=)
-           (and (or (sml-word-type-bits tyname) (string= tyname "real"))
+           (and (or (sml-word-type-bits tyname)
+                    (member tyname '("real" "real32") :test #'string=))
                 (member name '("+" "-" "*" "~" "abs") :test #'string=))
-           (and (string= tyname "real") (string= name "/")))))))
+           (and (member tyname '("real" "real32") :test #'string=) (string= name "/")))))))
 
 (defun ir-pure-p (node)
   "Is evaluating NODE free of effects, and can it not raise?"

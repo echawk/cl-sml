@@ -837,7 +837,7 @@ package sees), or signal an unbound error."
 (defun infer-sml-ast-type (ast &key (package *sml-package*))
   (cond
     ((integerp ast) "int")
-    ((typep ast 'double-float) "real")
+    ((and (consp ast) (eq (car ast) :real)) "real")
     ((stringp ast) "string")
     ((characterp ast) "char")
     ((and (listp ast) (eq (car ast) :unit)) "unit")
@@ -1468,6 +1468,17 @@ CL compiler, and converts the odd rational or single-float from Lisp).  The
 conversion is a call: in a branch for real arrays that types rule out, X may
 be known not to be a number, and an open COERCE would be warned about."
   (if (typep x 'double-float) x (sml-coerce-double x)))
+
+(defmacro sml-single (form)
+  "The IEEE single nearest to the double FORM, as a double: the values of
+Real32.real.  To be evaluated with float traps masked."
+  `(coerce (coerce ,form 'single-float) 'double-float))
+
+(defun sml-round-single (x)
+  "Real32's rounding of the double X."
+  (if (sml-real-finite-p x)
+      (sml-ieee (sml-single (sml-double x)))
+      x))
 
 (defmacro sml-double-nan-p (x)
   `(portable-double-nan-p ,x))
@@ -2830,10 +2841,11 @@ beyond the doubles."
           (or (portable-rational-to-double q)
               (sml-real-infinity (minusp q)))))))
 
-(defun sml-real-to-digits (x)
+(defun sml-real-to-digits (x &optional singlep)
   "The digits D1 ... DN, as few as identify the positive double X, and the
-exponent E with X = 0.D1...DN * 10^E, as Real.toDecimal has them."
-  (multiple-value-bind (e digits) (portable-flonum-to-digits x)
+exponent E with X = 0.D1...DN * 10^E, as Real.toDecimal has them; with
+SINGLEP, as Real32.toDecimal has them."
+  (multiple-value-bind (e digits) (portable-flonum-to-digits x singlep)
     (sml-tuple (map 'list #'digit-char-p digits) e)))
 
 (defun sml-real-to-bits (x)
@@ -2863,8 +2875,8 @@ exponent E with X = 0.D1...DN * 10^E, as Real.toDecimal has them."
                  (t (portable-float-nan)))))
     (if (logbitp 63 bits) (float-sign -1d0 magnitude) magnitude)))
 
-(defun sml-real-from-digits (tuple)
-  "The double for 0.D1...DN * 10^E in the current rounding mode, for the
+(defun sml-real-from-digits (tuple &optional singlep)
+  "The double (with SINGLEP, the double that is an IEEE single) for 0.D1...DN * 10^E in the current rounding mode, for the
 list of digits D1 ... DN and the integer E in TUPLE; the third of TUPLE says
 whether the number is negative, which the caller sees to."
   (let ((mantissa 0)
@@ -2887,10 +2899,85 @@ whether the number is negative, which the caller sees to."
                       (portable-rational-to-double
                        ;; Any number below the least double is as good.
                        (* mantissa (expt 10 (- (max exponent -360) length)))
-                       rounding))
+                       rounding singlep))
                  (if (eq rounding #'floor)
-                     most-positive-double-float
+                     (if singlep
+                         (coerce +sml-max-single+ 'double-float)
+                         most-positive-double-float)
                      (sml-real-infinity nil)))))))
+
+(defun sml-single-from-rational (q rounding)
+  "The Real32.real for the rational Q, rounded by ROUNDING, a function to
+integers."
+  (or (portable-rational-to-double (abs q)
+                                   (if (minusp q)
+                                       ;; Towards the same side.
+                                       (lambda (n d) (- (funcall rounding (- n) d)))
+                                       rounding)
+                                   t)
+      (if (or (eq rounding #'truncate)
+              (eq rounding (if (minusp q) #'ceiling #'floor)))
+          (coerce +sml-max-single+ 'double-float)
+          (sml-real-infinity nil))))
+
+(defun sml-single-from-real (tuple)
+  "Real32.fromLarge: the mode, as IEEEReal.setRoundingMode's primitive has
+it, and the double."
+  (let ((x (sml-tuple-second tuple)))
+    (if (or (zerop x) (not (sml-real-finite-p x)))
+        x
+        (float-sign x (sml-single-from-rational
+                       (rational x)
+                       (ecase (sml-tuple-first tuple)
+                         (0 #'round) (1 #'floor) (2 #'ceiling) (3 #'truncate)))))))
+
+(defun sml-single-from-int (n)
+  (let ((magnitude (sml-single-from-rational n #'round)))
+    (if (minusp n) (- magnitude) magnitude)))
+
+(defun sml-single-to-bits (x)
+  "The 32 bits of X, a Real32.real."
+  (cond ((sml-real-nan-p x) #x7FC00000)
+        ((sml-real-infinite-p x) (if (plusp x) #x7F800000 #xFF800000))
+        (t (logior (if (minusp (float-sign x)) (ash 1 31) 0)
+                   (if (zerop x)
+                       0
+                       (let* ((q (rational (abs x)))
+                              (e (max -149 (- (integer-length (numerator q))
+                                              (integer-length (denominator q))
+                                              24)))
+                              (f (* q (expt 2 (- e)))))
+                         ;; E is right to within one.
+                         (when (>= f (ash 1 24)) (setf f (/ f 2) e (1+ e)))
+                         (when (and (< f (ash 1 23)) (> e -149)) (setf f (* f 2) e (1- e)))
+                         (if (logbitp 23 f)
+                             (logior (ash (+ e 150) 23) (ldb (byte 23 0) f))
+                             f)))))))
+
+(defun sml-single-from-bits (bits)
+  "The Real32.real of 32 BITS."
+  (let* ((exponent (ldb (byte 8 23) bits))
+         (fraction (ldb (byte 23 0) bits))
+         (magnitude
+           (cond ((< exponent 255)
+                  (if (zerop exponent)
+                      (scale-float (coerce fraction 'double-float) -149)
+                      (scale-float (coerce (logior fraction (ash 1 23)) 'double-float)
+                                   (- exponent 150))))
+                 ((zerop fraction) (sml-real-infinity nil))
+                 (t (portable-float-nan)))))
+    (if (logbitp 31 bits) (float-sign -1d0 magnitude) magnitude)))
+
+(defun sml-single-next-after (tuple)
+  "Real32.nextAfter; an infinity is its own neighbour."
+  (let ((x (sml-tuple-first tuple))
+        (y (sml-tuple-second tuple)))
+    (cond ((or (sml-real-nan-p x) (sml-real-nan-p y)) (sml-nan))
+          ((or (= x y) (sml-real-infinite-p x)) x)
+          ((zerop x) (float-sign y (sml-single-from-bits 1)))
+          ;; The bits of neighbours of one sign differ by one.
+          (t (sml-single-from-bits (+ (sml-single-to-bits x)
+                                      (if (eq (> y x) (plusp x)) 1 -1)))))))
 
 (defun sml-real-to-string (x)
   "Real.toString, which is Real.fmt (StringCvt.GEN NONE)."
@@ -3450,6 +3537,14 @@ name, for `use{b = NAME}'.")
                     ("IEEEReal.getRoundingMode" . ,(lambda (unit)
                                                      (declare (ignore unit))
                                                      *sml-rounding-mode*))
+                    ("Real32.round" . ,#'sml-round-single)
+                    ("Real32.fromLarge" . ,#'sml-single-from-real)
+                    ("Real32.fromInt" . ,#'sml-single-from-int)
+                    ("Real32.nextAfter" . ,#'sml-single-next-after)
+                    ("Real32.toDigits" . ,(lambda (x) (sml-real-to-digits x t)))
+                    ("Real32.fromDigits" . ,(lambda (tuple) (sml-real-from-digits tuple t)))
+                    ("Real32.toBits" . ,#'sml-single-to-bits)
+                    ("Real32.fromBits" . ,#'sml-single-from-bits)
                     ("Real.toManExp" . ,#'sml-real-to-man-exp)
                     ("Real.fromManExp" . ,#'sml-real-from-man-exp)
                     ("Real.fmt" . ,(lambda (tuple)
@@ -3476,6 +3571,15 @@ name, for `use{b = NAME}'.")
                     ("OS.FileSys.mkDir" . ,#'sml-os-file-sys-mk-dir)
                     ("OS.FileSys.rmDir" . ,#'sml-os-file-sys-rm-dir)
                     ("OS.Process.terminate" . ,#'sml-os-process-terminate)
+                    ("ClSml.uname"
+                     . ,(lambda (unit)
+                          (declare (ignore unit))
+                          (loop for (name value)
+                                  in `(("sysname" ,(software-type))
+                                       ("nodename" ,(machine-instance))
+                                       ("release" ,(software-version)) ("version" "")
+                                       ("machine" ,(machine-type)))
+                                collect (sml-tuple name (sml-encode-string (or value ""))))))
                     ("OS.Process.getEnv" . ,#'sml-os-process-get-env)
                     ("OS.Process.system" . ,#'sml-os-process-system)
                     ("OS.FileSys.fullPath" . ,(lambda (path)

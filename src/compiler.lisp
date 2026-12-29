@@ -6,6 +6,11 @@
 (defvar *sml-module-prefix* nil)
 
 (defvar *sml-binding-symbol-env* nil)
+(defvar *sml-unit-cells* nil
+  "While a program is compiled: qualified SML name -> the cell of the
+binding of that name the program made last, or :PLAIN when the program last
+bound it to the package's symbol itself (a datatype constructor, a member
+of a functor instance bound at run time).")
 
 (defvar *sml-local-structure-prefixes* nil)
 
@@ -60,13 +65,41 @@ as parameters.")
   "(package-name signature-name) -> the signature expression of the
 signatures compiled so far.")
 
+(defun signature-expression (name)
+  "The expression of the signature that NAME is bound to now, or NIL."
+  (or (gethash (list (target-sml-package-name) name) *sml-signature-expressions*)
+      ;; A signature of the basis.
+      (gethash (list *sml-basis-package-name* name) *sml-signature-expressions*)))
+
+(defun resolve-signature-names (sigexp)
+  "SIGEXP with the signatures that it names in place of their names, which
+may be bound to others later (`signature P = REAL signature REAL = ...')."
+  (case (car sigexp)
+    (:sig-id (or (signature-expression (second sigexp)) sigexp))
+    ((:sig-where :sig-where-structure)
+     (list* (car sigexp) (resolve-signature-names (second sigexp)) (cddr sigexp)))
+    (:sig
+     (list* :sig
+            (mapcar (lambda (spec)
+                      (case (car spec)
+                        (:spec-structure
+                         (list* :spec-structure (second spec)
+                                (resolve-signature-names (third spec)) (cdddr spec)))
+                        (:spec-include
+                         (list* :spec-include (resolve-signature-names (second spec))
+                                (cddr spec)))
+                        (t spec)))
+                    (second sigexp))
+            (cddr sigexp)))
+    (t sigexp)))
+
 (defun note-signature-declaration (dec)
   "Record a signature as soon as its declaration is seen, so that member
 lists computed ahead of compilation can already honour it."
   (when (and (consp dec) (eq (car dec) :signature))
     (setf (gethash (list (target-sml-package-name) (second dec))
                    *sml-signature-expressions*)
-          (third dec))))
+          (resolve-signature-names (third dec)))))
 
 (defun sml-signature-exports (sigexp &optional (depth 0))
   "The value members signature expression SIGEXP specifies, as names such as
@@ -76,11 +109,7 @@ signature is unknown), and whether the list is complete."
       (values nil nil)
       (ecase (car sigexp)
         (:sig-id
-         (let ((found (or (gethash (list (target-sml-package-name) (second sigexp))
-                                   *sml-signature-expressions*)
-                          ;; A signature of the basis.
-                          (gethash (list *sml-basis-package-name* (second sigexp))
-                                   *sml-signature-expressions*))))
+         (let ((found (signature-expression (second sigexp))))
            (if found
                (sml-signature-exports found (1+ depth))
                (values nil nil))))
@@ -183,8 +212,17 @@ into scope to those of the replicated datatype."
                                  ,(compile-export-form (list target))))))))
 
 (defun compile-time-sml-env-symbol-shadowed-p (name)
-  "Is built-in NAME rebound by a declaration of the program being compiled?"
-  (assoc name *sml-binding-symbol-env* :test #'string=))
+  "Is built-in NAME rebound by a declaration of the program being compiled,
+or by an earlier one of its package?  (The Basis Library binds the built-ins
+to what they are.)"
+  (or (assoc name *sml-binding-symbol-env* :test #'string=)
+      (let ((package (ensure-sml-package (target-sml-package-name))))
+        (unless (eq package (sml-basis-package))
+          (or (and *sml-unit-cells* (nth-value 1 (gethash name *sml-unit-cells*)))
+              (multiple-value-bind (symbol status) (find-symbol name package)
+                (and symbol
+                     (not (eq status :inherited))
+                     (sml-name-bound-p symbol))))))))
 
 (defun structure-declaration-members (dec &optional local-structures)
   "The members a (:structure name decs [:sigexp S]) declaration makes visible."
@@ -247,12 +285,11 @@ or be a COMMON-LISP symbol such as T, so it must not be bound by LET."
 (defun compile-time-sml-env-symbol (name)
   (or (cdr (assoc name *sml-binding-symbol-env* :test #'string=))
       (let ((mapping (assoc name *sml-env* :test #'string=)))
-        (and mapping (cdr mapping)))))
+        (and mapping
+             (not (compile-time-sml-env-symbol-shadowed-p name))
+             (cdr mapping)))))
 
 (defun resolved-sml-symbol (name &optional lexical-env)
-  ;; A built-in is still found before a binding of its name made by an
-  ;; earlier compilation unit (a known gap: HaMLet's Basis rebinds many of
-  ;; them in SML).
   (or (lexical-symbol-for-name name lexical-env)
       ;; A member of a structure of the functor body being compiled.
       (functor-scope-long-name-symbol name)
@@ -272,12 +309,6 @@ or be a COMMON-LISP symbol such as T, so it must not be bound by LET."
 ;;; *SML-UNIT-CELLS*, and to those of earlier compilation units in its
 ;;; package through the cells their symbols record.  The bindings of a
 ;;; functor body are lexical (see COMPILE-FUNCTOR-DECLARATION).
-
-(defvar *sml-unit-cells* nil
-  "While a program is compiled: qualified SML name -> the cell of the
-binding of that name the program made last, or :PLAIN when the program last
-bound it to the package's symbol itself (a datatype constructor, a member
-of a functor instance bound at run time).")
 
 (defvar *sml-open-structures* nil
   "While a structure's body is compiled: a list (qualified-name . table) for
@@ -1068,7 +1099,7 @@ label order; otherwise NIL and false."
 (defun effect-free-sml-expression-p (ast)
   "Is evaluating AST free of effects, so that it may be moved?"
   (or (atom ast)
-      (member (car ast) '(:var :op-var :ctor :word :unit :selector :fn))))
+      (member (car ast) '(:var :op-var :ctor :word :real :unit :selector :fn))))
 
 (defun compile-record-expression (fields local-exceptions lexical-env)
   "A record (or tuple) built from FIELDS, whose expressions are evaluated in
@@ -1749,38 +1780,45 @@ declarations first: they shadow the earlier ones."
               (cons (second ctor) (local-datatype-constructor-tag ctor)))
             (third dec))))
 
-(defun local-open-symbol-bindings (dec)
-  (when (eq (car dec) :open)
-    (declaration-binding-symbol-bindings dec)))
+(defun local-replication-bindings (dec lexical-env)
+  "The (name symbol tag) of the constructors that a local declaration
+`datatype t = datatype u' brings into scope: what holds each in LEXICAL-ENV
+or the package, and its tag when that is known."
+  (let* ((source-type (string-trim '(#\Space #\Tab #\Newline #\;) (third dec)))
+         (dot (position #\. source-type :from-end t))
+         (source-prefix (and dot (subseq source-type 0 dot))))
+    (loop for (nil . name) in (replicated-constructors dec)
+          for symbol = (resolved-sml-symbol (qualify-sml-name source-prefix name) lexical-env)
+          ;; true, nil, :: and ref are built in and cannot be rebound.
+          unless (member name '("true" "false" "nil" "::" "ref") :test #'string=)
+            collect (list name symbol
+                          (or (and (null source-prefix)
+                                   (known-constructor-symbol-for-name name))
+                              (sml-constructor-canonical-symbol symbol))))))
 
-(defun local-open-constructor-bindings (dec)
-  (when (eq (car dec) :open)
-    (declaration-constructor-symbol-bindings dec)))
-
-(defun declarations-local-open-symbol-bindings (decs)
-  (mapcan #'local-open-symbol-bindings decs))
-
-(defun declarations-local-open-constructor-bindings (decs)
-  "The constructors local DECS bring into scope by `open' and by datatype
-declarations, those of later declarations first."
-  (loop for dec in (reverse decs)
-        append (local-datatype-constructor-bindings dec)
-        append (local-open-constructor-bindings dec)))
-
-(defun open-shadowing-lexical-bindings (dec lexical-env)
-  "The bindings of `open' declaration DEC (see LOCAL-OPEN-SYMBOL-BINDINGS) of
-names LEXICAL-ENV binds, which they shadow."
-  (remove-if-not (lambda (binding) (lexical-symbol-for-name (car binding) lexical-env))
-                 (local-open-symbol-bindings dec)))
-
-(defun declarations-body-lexical-env (decs lexical-env)
-  "The lexical environment after the local declarations DECS."
-  (let ((env lexical-env))
-    (dolist (dec decs env)
-      (setf env (append (if (eq (car dec) :open)
-                            (open-shadowing-lexical-bindings dec env)
-                            (local-declaration-lexical-bindings dec))
-                        env)))))
+(defun local-declaration-scope (dec lexical-env)
+  "What the local declaration DEC brings into scope, as three alists: names
+of LEXICAL-ENV, of *SML-BINDING-SYMBOL-ENV* and of
+*SML-CONSTRUCTOR-SYMBOL-ENV*."
+  (flet ((shadowing (bindings)
+           ;; Names that LEXICAL-ENV binds have to be shadowed there.
+           (remove-if-not (lambda (binding) (lexical-symbol-for-name (car binding) lexical-env))
+                          bindings)))
+    (case (car dec)
+      (:open
+       (let ((bindings (declaration-binding-symbol-bindings dec)))
+         (values (shadowing bindings) bindings
+                 (declaration-constructor-symbol-bindings dec))))
+      (:datatype-replication
+       (let* ((entries (local-replication-bindings dec lexical-env))
+              (bindings (loop for (name symbol) in entries collect (cons name symbol)))
+              (variables (remove-if #'symbol-package bindings :key #'cdr)))
+         (values (append variables (shadowing (set-difference bindings variables)))
+                 bindings
+                 (loop for (name nil tag) in entries collect (cons name tag)))))
+      (t
+       (values (local-declaration-lexical-bindings dec) nil
+               (local-datatype-constructor-bindings dec))))))
 
 (defun compile-local-decls-into-body (decs body &optional (local-exceptions nil) lexical-env)
   "The form of BODY in the scope of the local declarations DECS.  BODY is a
@@ -1790,11 +1828,7 @@ exceptions and the lexical environment there."
       (if (functionp body) (funcall body local-exceptions lexical-env) body)
       (let* ((dec (first decs))
              (extended-exceptions (extend-local-exceptions local-exceptions dec))
-             (dec-bindings (if (eq (car dec) :open)
-                               (open-shadowing-lexical-bindings dec lexical-env)
-                               (local-declaration-lexical-bindings dec)))
-             (open-symbol-bindings (local-open-symbol-bindings dec))
-             (open-constructor-bindings (local-open-constructor-bindings dec))
+             (scope (multiple-value-list (local-declaration-scope dec lexical-env)))
              ;; A structure declared by `local' or `let' is a module like
              ;; any other, whose members are lexical (LEXICAL-STRUCTURE-FORM);
              ;; the scope of its name is the compiler's business.
@@ -1805,11 +1839,9 @@ exceptions and the lexical environment there."
              (wrapped-body
                (with-structure-scope ((declaration-structure-scope dec))
                  (let ((*sml-binding-symbol-env*
-                         (append open-symbol-bindings *sml-binding-symbol-env*))
+                         (append (second scope) *sml-binding-symbol-env*))
                        (*sml-constructor-symbol-env*
-                         (append (local-datatype-constructor-bindings dec)
-                                 open-constructor-bindings
-                                 *sml-constructor-symbol-env*))
+                         (append (third scope) *sml-constructor-symbol-env*))
                        (*sml-local-constructor-arities*
                          (append (local-datatype-constructor-arities dec)
                                  *sml-local-constructor-arities*)))
@@ -1817,7 +1849,7 @@ exceptions and the lexical environment there."
                     (rest decs)
                     body
                     extended-exceptions
-                    (append dec-bindings lexical-env))))))
+                    (append (first scope) lexical-env))))))
         (if structure-form
             (emit-lexical-structure structure-form wrapped-body)
             (compile-local-decl dec wrapped-body local-exceptions lexical-env)))))
@@ -2230,7 +2262,7 @@ name it is used at (\"int\", \"word\", \"word8\", \"real\", \"char\" or
 
 (defparameter *specialized-overloading-instances*
   '("int" "int8" "int16" "int31" "int32" "int63" "int64" "intinf"
-    "word" "word8" "word16" "word31" "word32" "word63" "word64" "real" "char" "string")
+    "word" "word8" "word16" "word31" "word32" "word63" "word64" "real" "real32" "char" "string")
   "The instances COMPILE-OVERLOADED-OPERATION specializes.")
 
 (defun masked-real-form-p (form)
@@ -2250,7 +2282,7 @@ applied to the compiled ARGS (one for unary, two for binary operators).
 Returns NIL for combinations without a specialization.  At \"intinf\"
 (IntInf.int) the operations are CL's, which never overflow.  Int's and
 those of the integer types of other sizes raise Overflow, real ones are double-float
-arithmetic with IEEE results (no traps), and word ones wrap at the word
+arithmetic with IEEE results (no traps), rounded to singles at \"real32\", and word ones wrap at the word
 type's size; the operands are declared (SML-DOUBLE, SML-WORD-OPERAND) so
 that SBCL compiles them as machine arithmetic."
   (unless (member tyname *specialized-overloading-instances* :test #'string=)
@@ -2259,7 +2291,8 @@ that SBCL compiles them as machine arithmetic."
          (bits (sml-word-type-bits tyname))
          (int-p (string= tyname "int"))
          (int-bits (sml-int-type-bits tyname))
-         (real-p (string= tyname "real"))
+         (single-p (string= tyname "real32"))
+         (real-p (or single-p (string= tyname "real")))
          (comparison (cdr (assoc name '(("<" . <) (">" . >)
                                         ("<=" . <=) (">=" . >=))
                                  :test #'string=)))
@@ -2271,6 +2304,7 @@ that SBCL compiles them as machine arithmetic."
              (cond (bits `(ldb (byte ,bits 0) ,form))
                    (int-bits `(sml-int-of-size ,int-bits ,form))
                    ;; IEEE results (infinities, NaNs) rather than traps.
+                   (single-p `(sml-ieee (sml-single ,form)))
                    (real-p `(sml-ieee ,form))
                    (t form)))
            (remask (form)
@@ -2321,7 +2355,9 @@ that SBCL compiles them as machine arithmetic."
              ;; that are one form, or both constants, go to the out-of-line
              ;; division, which it cannot see through.
              (if (or (equal a b) (and (constantp a) (constantp b)))
-                 `(sml-real-quotient ,a ,b)
+                 (if single-p
+                     (wrap `(sml-real-quotient ,a ,b))
+                     `(sml-real-quotient ,a ,b))
                  (wrap `(/ ,x ,y))))))
         ;; div and mod are not overloaded at real (Appendix E).
         (real-p nil)
@@ -2451,6 +2487,13 @@ cells (see LEXICAL-STRUCTURE-FORM).")
       (ir-compile-expression ast local-exceptions lexical-env)
       (compile-expr-direct ast local-exceptions lexical-env)))
 
+(defun compile-real-constant (ast)
+  "The value of the constant (:real X), rounded when its type is Real32.real."
+  (let ((instance (sml-overloaded-instance ast)))
+    (if (equal instance "real32")
+        (sml-round-single (second ast))
+        (second ast))))
+
 (defun compile-expr-direct (ast &optional local-exceptions lexical-env)
   "Compiles an SML expression AST directly into a Common Lisp form; its
 subexpressions go through COMPILE-EXPR."
@@ -2463,6 +2506,8 @@ subexpressions go through COMPILE-EXPR."
      (multiple-value-bind (name tyname) (overloaded-identifier-instance ast)
        (or (and name (compile-overloaded-identifier-value name tyname))
            (resolved-sml-symbol (second ast) lexical-env))))
+
+    ((and (listp ast) (eq (car ast) :real)) (compile-real-constant ast))
 
     ((and (listp ast) (eq (car ast) :word))
      (second ast))
@@ -3261,8 +3306,11 @@ descriptor) entries."
                          (second descriptor) *sml-local-structure-members*))))))
 
 (defun global-sml-member-symbol (qualified-name)
-  (or (compile-time-sml-env-symbol qualified-name)
-      (sml-bound-symbol qualified-name)))
+  (let ((symbol (compile-time-sml-env-symbol qualified-name)))
+    ;; A built-in may be a form, #'SML-SIZE say.
+    (if (and symbol (symbolp symbol))
+        symbol
+        (sml-bound-symbol qualified-name))))
 
 (defun functor-scope-member (descriptor name)
   "The variable (or the symbol, for a structure bound at top level) that

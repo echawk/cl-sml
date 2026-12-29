@@ -19,10 +19,14 @@ sig
   (* End the process at once with an exit code from 0 to 255: what atExit was
    * given is not run and buffers are not written. *)
   val exitNow : int -> 'a
+
+  (* What the host says of itself, as Posix.ProcEnv.uname lists it. *)
+  val uname : unit -> (string * string) list
 end =
 struct
   fun pointerEq p = (use{b = "General.pointerEq"} : 'a * 'a -> bool) p
   val vector = Vector.fromList
   val ioDesc = OSIORep.ofInt
   fun exitNow n = (use{b = "OS.Process.terminate"} : int -> 'a) n
+  val uname = use{b = "ClSml.uname"} : unit -> (string * string) list
 end;

@@ -602,6 +602,65 @@ struct
   type region = elem region
 end;
 
+structure Real32Vector : MONO_VECTOR
+  where type elem   = Real32.real
+  where type vector = Real32.real vector =
+struct
+  open Vector
+
+  type elem   = Real32.real
+  type vector = elem vector
+end;
+
+structure Real32Array : MONO_ARRAY
+  where type vector = Real32Vector.vector
+  where type elem   = Real32.real =
+struct
+  open Array
+
+  type elem   = Real32.real
+  type vector = Real32Vector.vector
+  type array  = elem array
+end;
+
+structure Real32VectorSlice : MONO_VECTOR_SLICE
+  where type vector = Real32Vector.vector
+  where type elem   = Real32.real =
+struct
+  open VectorSlice
+
+  type elem   = Real32.real
+  type vector = Real32Vector.vector
+  type slice  = elem VectorSlice.slice
+end;
+
+structure Real32ArraySlice : MONO_ARRAY_SLICE
+  where type vector       = Real32Vector.vector
+  where type vector_slice = Real32VectorSlice.slice
+  where type array        = Real32Array.array
+  where type elem         = Real32.real =
+struct
+  open ArraySlice
+
+  type elem         = Real32.real
+  type vector       = Real32Vector.vector
+  type vector_slice = Real32VectorSlice.slice
+  type array        = Real32Array.array
+  type slice        = elem ArraySlice.slice
+end;
+
+structure Real32Array2 :> MONO_ARRAY2
+  where type elem   = Real32.real
+  where type vector = Real32Vector.vector =
+struct
+  open Array2Rep
+
+  type elem   = Real32.real
+  type vector = Real32Vector.vector
+  type array  = elem array
+  type region = elem region
+end;
+
 (* Other names for the same *)
 structure FixedInt = Int64;
 structure Real64 = Real;

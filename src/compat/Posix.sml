@@ -46,11 +46,30 @@ struct
   struct
     type signal = Signal.signal
     type pid = int
+    datatype waitpid_arg = W_ANY_CHILD | W_CHILD of pid | W_SAME_GROUP | W_GROUP of pid
+    datatype killpid_arg = K_PROC of pid | K_SAME_GROUP | K_GROUP of pid
     datatype exit_status = W_EXITED | W_EXITSTATUS of Word8.word
                          | W_SIGNALED of signal | W_STOPPED of signal
+    structure W =
+    struct
+      type flags = SysWord.word
+      val untraced : flags = 0w2
+      val flags : flags list -> flags = List.foldl SysWord.orb 0w0
+    end
+    val wordToPid = SysWord.toInt
+    val pidToWord = SysWord.fromInt
     fun fork () : pid option = unsupported "Process.fork"
     fun exec (_ : string * string list) = unsupported "Process.exec"
+    fun exece (_ : string * string list * string list) = unsupported "Process.exece"
     fun execp (_ : string * string list) = unsupported "Process.execp"
+    fun wait () : pid * exit_status = unsupported "Process.wait"
+    fun waitpid (_ : waitpid_arg, _ : W.flags list) : pid * exit_status =
+        unsupported "Process.waitpid"
+    fun waitpid_nh (_ : waitpid_arg, _ : W.flags list) : (pid * exit_status) option =
+        unsupported "Process.waitpid_nh"
+    fun kill (_ : killpid_arg, _ : signal) : unit = unsupported "Process.kill"
+    fun fromStatus s =
+        if OS.Process.isSuccess s then W_EXITED else W_EXITSTATUS 0w1
     (* At once, as _exit does: no atExit actions, no buffers written *)
     fun exit (w : Word8.word) =
         ClSml.exitNow (Word8.toInt w)
@@ -200,18 +219,91 @@ struct
     fun writeArr (fd, slice) =
         writeVec (fd, Word8VectorSlice.full (Word8ArraySlice.vector slice))
     fun dup (fd : file_desc) : file_desc = unsupported "IO.dup"
+    fun dup2 {old = _ : file_desc, new = _ : file_desc} : unit = unsupported "IO.dup2"
+    fun pipe () : {infd : file_desc, outfd : file_desc} = unsupported "IO.pipe"
+    fun dupfd {old = _ : file_desc, base = _ : file_desc} : file_desc = unsupported "IO.dupfd"
+    fun fsync (_ : file_desc) : unit = unsupported "IO.fsync"
+    datatype whence = SEEK_SET | SEEK_CUR | SEEK_END
+    fun lseek (_ : file_desc, _ : Position.int, _ : whence) : Position.int =
+        unsupported "IO.lseek"
+    structure FD =
+    struct
+      type flags = SysWord.word
+      val cloexec : flags = 0w1
+      val flags : flags list -> flags = List.foldl SysWord.orb 0w0
+    end
+    structure O = FileSys.O
+    datatype open_mode = datatype FileSys.open_mode
+    fun getfd (_ : file_desc) : FD.flags = unsupported "IO.getfd"
+    fun setfd (_ : file_desc, _ : FD.flags) : unit = unsupported "IO.setfd"
+    fun getfl (_ : file_desc) : O.flags * open_mode = unsupported "IO.getfl"
+    fun setfl (_ : file_desc, _ : O.flags) : unit = unsupported "IO.setfl"
   end
 
   structure ProcEnv =
   struct
+    type pid = Process.pid
     type uid = SysWord.word
     type gid = SysWord.word
     type file_desc = fd
+    val uidToWord : uid -> SysWord.word = fn w => w
+    val wordToUid : SysWord.word -> uid = fn w => w
+    val gidToWord : gid -> SysWord.word = fn w => w
+    val wordToGid : SysWord.word -> gid = fn w => w
     val getenv = OS.Process.getEnv
     fun time () = Time.now ()
-    fun getpid () : Process.pid = unsupported "ProcEnv.getpid"
+    fun getpid () : pid = unsupported "ProcEnv.getpid"
+    fun getppid () : pid = unsupported "ProcEnv.getppid"
+    fun getuid () : uid = unsupported "ProcEnv.getuid"
+    fun geteuid () : uid = unsupported "ProcEnv.geteuid"
+    fun getgid () : gid = unsupported "ProcEnv.getgid"
+    fun getegid () : gid = unsupported "ProcEnv.getegid"
+    fun setuid (_ : uid) : unit = unsupported "ProcEnv.setuid"
+    fun setgid (_ : gid) : unit = unsupported "ProcEnv.setgid"
+    fun getgroups () : gid list = unsupported "ProcEnv.getgroups"
+    fun getlogin () : string = unsupported "ProcEnv.getlogin"
+    fun getpgrp () : pid = unsupported "ProcEnv.getpgrp"
+    fun setsid () : pid = unsupported "ProcEnv.setsid"
+    fun setpgid {pid = _ : pid option, pgid = _ : pid option} : unit =
+        unsupported "ProcEnv.setpgid"
+    val uname = ClSml.uname
+    (* the times of children are not known *)
+    fun times () =
+        let val {usr, sys} = Timer.checkCPUTimer (Timer.totalCPUTimer ()) in
+          {elapsed = Timer.checkRealTimer (Timer.totalRealTimer ()),
+           utime = usr, stime = sys, cutime = Time.zeroTime, cstime = Time.zeroTime}
+        end
     fun environ () : string list = unsupported "ProcEnv.environ"
+    fun ctermid () = "/dev/tty"
+    fun ttyname (_ : file_desc) : string = unsupported "ProcEnv.ttyname"
     fun isatty (_ : file_desc) = false
+    fun sysconf (_ : string) : SysWord.word = unsupported "ProcEnv.sysconf"
+  end
+
+  structure SysDB =
+  struct
+    type uid = ProcEnv.uid
+    type gid = ProcEnv.gid
+    structure Passwd =
+    struct
+      type passwd = {name : string, uid : uid, gid : gid, home : string, shell : string}
+      val name : passwd -> string = #name
+      val uid : passwd -> uid = #uid
+      val gid : passwd -> gid = #gid
+      val home : passwd -> string = #home
+      val shell : passwd -> string = #shell
+    end
+    structure Group =
+    struct
+      type group = {name : string, gid : gid, members : string list}
+      val name : group -> string = #name
+      val gid : group -> gid = #gid
+      val members : group -> string list = #members
+    end
+    fun getgrgid (_ : gid) : Group.group = unsupported "SysDB.getgrgid"
+    fun getgrnam (_ : string) : Group.group = unsupported "SysDB.getgrnam"
+    fun getpwuid (_ : uid) : Passwd.passwd = unsupported "SysDB.getpwuid"
+    fun getpwnam (_ : string) : Passwd.passwd = unsupported "SysDB.getpwnam"
   end
   end
 end

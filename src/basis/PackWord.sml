@@ -1,6 +1,6 @@
 (*
  * cl-sml: Standard ML Basis Library, structures PackWord<N>{Big,Little} and
- * PackReal{Big,Little} (not part of HaMLet's basis).
+ * PackReal<N>{Big,Little} (not part of HaMLet's basis).
  *)
 
 structure PackBytes =
@@ -42,8 +42,6 @@ struct
   fun vector v = (fn i => Word8Vector.sub(v, i), Word8Vector.length v)
   fun array a = (fn i => Word8Array.sub(a, i), Word8Array.length a)
 
-  val toBits   = use{b = "Real.toBits"} : real -> LargeWord.word
-  val fromBits = use{b = "Real.fromBits"} : LargeWord.word -> real
 end;
 
 functor PackWordFn(val bytes : int val big : bool) :> PACK_WORD =
@@ -58,17 +56,21 @@ struct
   val update         = put (bytes, big)
 end;
 
-functor PackRealFn(val big : bool) :> PACK_REAL where type real = real =
+functor PackRealFn(type real
+                   val bytes : int val big : bool
+                   val toBits : real -> LargeWord.word
+                   val fromBits : LargeWord.word -> real)
+  :> PACK_REAL where type real = real =
 struct
   open PackBytes
   type real           = real
-  val bytesPerElem    = 8
+  val bytesPerElem    = bytes
   val isBigEndian     = big
-  fun toBytes x       = Word8Vector.tabulate(8, byte (8, big) (toBits x))
-  fun subVec(v, i)    = fromBits(get (vector v) (8, big) i)
+  fun toBytes x       = Word8Vector.tabulate(bytes, byte (bytes, big) (toBits x))
+  fun subVec(v, i)    = fromBits(get (vector v) (bytes, big) i)
   fun fromBytes v     = subVec(v, 0)
-  fun subArr(a, i)    = fromBits(get (array a) (8, big) i)
-  fun update(a, i, x) = put (8, big) (a, i, toBits x)
+  fun subArr(a, i)    = fromBits(get (array a) (bytes, big) i)
+  fun update(a, i, x) = put (bytes, big) (a, i, toBits x)
 end;
 
 structure PackWord8Big     = PackWordFn(val bytes = 1 val big = true)
@@ -79,7 +81,27 @@ structure PackWord32Big    = PackWordFn(val bytes = 4 val big = true)
 structure PackWord32Little = PackWordFn(val bytes = 4 val big = false)
 structure PackWord64Big    = PackWordFn(val bytes = 8 val big = true)
 structure PackWord64Little = PackWordFn(val bytes = 8 val big = false)
-structure PackRealBig      = PackRealFn(val big = true)
-structure PackRealLittle   = PackRealFn(val big = false)
+
+local
+  structure R64 =
+  struct
+    type real    = Real.real
+    val bytes    = 8
+    val toBits   = use{b = "Real.toBits"} : real -> LargeWord.word
+    val fromBits = use{b = "Real.fromBits"} : LargeWord.word -> real
+  end
+  structure R32 =
+  struct
+    type real    = Real32.real
+    val bytes    = 4
+    val toBits   = use{b = "Real32.toBits"} : real -> LargeWord.word
+    val fromBits = use{b = "Real32.fromBits"} : LargeWord.word -> real
+  end
+in
+  structure PackRealBig      = PackRealFn(open R64 val big = true)
+  structure PackRealLittle   = PackRealFn(open R64 val big = false)
+  structure PackReal32Big    = PackRealFn(open R32 val big = true)
+  structure PackReal32Little = PackRealFn(open R32 val big = false)
+end;
 structure PackReal64Big    = PackRealBig
 structure PackReal64Little = PackRealLittle;

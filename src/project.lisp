@@ -280,7 +280,7 @@ path INPUT."
 
 (defparameter *sml-compatibility-files*
   '(("SMLofNJ" "SMLofNJ") ("Signals" "SMLofNJ" "Signals") ("Unsafe" "Unsafe") ("MLton" "MLton")
-    ("Posix" "Posix") ("Socket" "Socket") ("BackTrace" "BackTrace")
+    ("Posix" "Posix") ("Unix" "Posix" "Unix") ("Socket" "Socket") ("BackTrace" "BackTrace")
     ("CharBuffer" "MonoBuffer") ("Word8Buffer" "MonoBuffer") ("MONO_BUFFER" "MonoBuffer")
     ("Word8VectorSlice.getVec" "MonoSequence") ("CharVectorSlice.getVec" "MonoSequence"))
   "The modules (and values of modules) that SML/NJ and MLton have besides the

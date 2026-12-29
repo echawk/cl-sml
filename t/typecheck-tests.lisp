@@ -655,6 +655,12 @@ val x = (raise A.X) handle B.Y => 0 | A.X => 1")))
                "overloading class"))
   (is (rejects "val x = 1 val y = 0 structure S = struct val z = 99999999999999999999 end" "out of the range")))
 
+(test constants-of-type-real32
+  (is (binds "val x = 1.5 : Real32.real val y = x + 1.0 fun f z = z * x" "val y : real"))
+  (is (rejects "val x = 3.5E38 : Real32.real" "out of the range"))
+  (is (not (rejects "val x = 3.4028235E38 : Real32.real")))
+  (is (rejects "val x = (1.0 : Real32.real) + (1.0 : Real.real)" "do not agree")))
+
 (test equality-of-the-datatypes-of-a-functor-instance
   ;; As in SML/NJ and MLton, and as RedPRL needs, each application decides
   ;; whether its datatypes admit equality; the Definition never lets D here.

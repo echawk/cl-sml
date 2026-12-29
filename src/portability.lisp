@@ -336,33 +336,39 @@ that is not known."
                            internal-time-units-per-second))))
     (clock)))
 
-(defun portable-rational-to-double (q &optional (rounding #'round))
+(defconstant +sml-max-single+ (* (1- (ash 1 24)) (ash 1 104))
+  "The greatest finite IEEE single, an integer.")
+
+(defun portable-rational-to-double (q &optional (rounding #'round) singlep)
   "The double nearest to the rational Q, ties to even, or NIL when Q is
 beyond the double range.  ROUNDING may be FLOOR or CEILING, for the nearest
-double on that side of a positive Q.  Hosts' COERCE and readers do not all round
+double on that side of a positive Q.  With SINGLEP the result is the nearest
+number that an IEEE single can hold, still as a double.  Hosts' COERCE and readers do not all round
 correctly (ECL reads 1d23 one ulp too high), so this uses integer
 arithmetic; only exactly representable values are handed to the host."
   (cond
-    ((and (integerp q) (< (abs q) (expt 2 53)))
+    ((and (integerp q) (< (abs q) (if singlep (expt 2 24) (expt 2 53))))
      (coerce q 'double-float))
     ((minusp q)
-     (let ((magnitude (portable-rational-to-double (- q) rounding)))
+     (let ((magnitude (portable-rational-to-double (- q) rounding singlep)))
        (and magnitude (- magnitude))))
     (t
-     ;; 2^l <= q < 2^(l+1); the result has 53 significant bits, fewer when
-     ;; it is subnormal.
+     ;; 2^l <= q < 2^(l+1); the result has 53 (24) significant bits, fewer
+     ;; when it is subnormal.
      (let ((l (- (integer-length (numerator q)) (integer-length (denominator q)))))
        (when (< q (expt 2 l))
          (decf l))
-       (let* ((e (max (- l 52) -1074))
+       (let* ((e (if singlep (max (- l 23) -149) (max (- l 52) -1074)))
               (n (funcall rounding q (expt 2 e))))
-         (when (<= (* n (expt 2 e)) most-positive-double-float)
+         (when (<= (* n (expt 2 e))
+                    (if singlep +sml-max-single+ most-positive-double-float))
            (with-portable-float-traps-masked
              (scale-float (coerce n 'double-float) e))))))))
 
-(defun portable-flonum-to-digits (value)
+(defun portable-flonum-to-digits (value &optional singlep)
   "Return K and DIGITS such that the positive double VALUE is 0.DIGITS * 10^K,
-with DIGITS the shortest string that reads back as VALUE.  This is the
+with DIGITS the shortest string that reads back as VALUE, for SINGLEP as an
+IEEE single, which VALUE must be able to be.  This is the
 free-format algorithm of Burger and Dybvig, \"Printing Floating-Point
 Numbers Quickly and Accurately\" (PLDI 1996).  It only uses integer
 arithmetic, so every host prints the same digits; FORMAT's and the reader's
@@ -371,8 +377,11 @@ float conversions differ between implementations."
     (return-from portable-flonum-to-digits (values 0 "0")))
   (multiple-value-bind (f e) (integer-decode-float (coerce value 'double-float))
     ;; Subnormals have the minimum exponent; some hosts normalize them.
-    (loop while (< e -1074)
-          do (setf f (ash f -1) e (1+ e)))
+    (if singlep
+        (let ((shift (max (- (integer-length f) 24) (- -149 e))))
+          (setf f (ash f (- shift)) e (+ e shift)))
+        (loop while (< e -1074)
+              do (setf f (ash f -1) e (1+ e))))
     (let ((high-ok (evenp f))
           (low-ok (evenp f))
           (digits (make-string-output-stream))
@@ -406,13 +415,13 @@ float conversions differ between implementations."
                                   m- (* m- 10))
                             (decf k))
                    (generate k))))
-        (let ((hidden-bit-only (= f (expt 2 52))))
+        (let ((hidden-bit-only (= f (if singlep (expt 2 23) (expt 2 52)))))
           (if (>= e 0)
               (let ((be (expt 2 e)))
                 (if hidden-bit-only
                     (setf m- be m+ (* be 2) r (* f m+ 2) s 4)
                     (setf r (* f be 2) s 2 m+ be m- be)))
-              (if (and hidden-bit-only (/= e -1074))
+              (if (and hidden-bit-only (/= e (if singlep -149 -1074)))
                   (setf m- 1 m+ 2 r (* f 4) s (* (expt 2 (- 1 e)) 2))
                   (setf r (* f 2) s (* (expt 2 (- e)) 2) m+ 1 m- 1))))
         (scale)))))

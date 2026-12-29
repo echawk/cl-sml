@@ -24,7 +24,7 @@
 ;;;   (:ty-var "'a")  (:ty-con "list" (ty...))  (:ty-tuple ty ty...)
 ;;;   (:ty-arrow ty ty)  (:ty-record ("label" ty)...)
 ;;; Expressions
-;;;   integer, double-float, string and character constants; (:word n)
+;;;   integer, string and character constants; (:real x), (:word n)
 ;;;   (:var name)  (:ctor name)      identifier; :ctor if a constructor
 ;;;   (:app f x)                     an infix application `a op b' is
 ;;;                                  (:app (:var "op") (:tuple a b))
@@ -909,9 +909,10 @@ where PAT is."
   "An atomic pattern; an identifier is returned as (:%id name start)."
   (let ((token (next-sml-token)))
     (case (sml-token-kind token)
-      ((:int :real :string :char) (sml-token-value token))
-      (:word (note-sml-ast-position (list :word (sml-token-value token))
-                                    (sml-token-start token)))
+      ((:int :string :char) (sml-token-value token))
+      ((:word :real)
+       (note-sml-ast-position (list (sml-token-kind token) (sml-token-value token))
+                              (sml-token-start token)))
       ((:alnum :symbolic :long)
        (list :%id (sml-token-value token) (sml-token-start token)))
       (t
@@ -1115,9 +1116,10 @@ where PAT is."
 (defun parse-sml-atexp ()
   (let ((token (next-sml-token)))
     (case (sml-token-kind token)
-      ((:int :real :string :char) (sml-token-value token))
-      (:word (note-sml-ast-position (list :word (sml-token-value token))
-                                    (sml-token-start token)))
+      ((:int :string :char) (sml-token-value token))
+      ((:word :real)
+       (note-sml-ast-position (list (sml-token-kind token) (sml-token-value token))
+                              (sml-token-start token)))
       ((:alnum :symbolic :long)
        (make-sml-expression-id (sml-token-value token) (sml-token-start token)))
       (t

@@ -66,6 +66,7 @@ use "Math.sml";
 use "REAL-sig.sml";
 use "Real.sml";
 use "LargeReal.sml";
+use "Real32.sml";           (* cl-sml *)
 
 use "VECTOR-sig.sml";
 use "Vector.sml";
@@ -93,7 +94,7 @@ use "ARRAY2-sig.sml";       (* cl-sml *)
 use "Array2.sml";           (* cl-sml *)
 
 use "PACK_WORD-sig.sml";    (* cl-sml *)
-use "PackWord.sml";         (* cl-sml: PackWord<N>{Big,Little}, PackReal{Big,Little} *)
+use "PackWord.sml";         (* cl-sml: PackWord<N>{Big,Little}, PackReal<N>{Big,Little} *)
 
 use "MONO_ARRAY2-sig.sml";  (* cl-sml *)
 use "MonoSequences.sml";    (* cl-sml: BoolVector, IntArray, ... *)

@@ -320,12 +320,12 @@ one already (an identifier occurrence's instantiated type).  The typed IR
 (defun elab-exp-1 (c exp)
   (cond
     ((integerp exp) (literal-type *class-int* exp)) ; [Rule 1]
-    ((floatp exp) (literal-type *class-real* exp))
     ((stringp exp) (literal-type *class-string* exp))
     ((characterp exp) (literal-type *class-char* exp))
     (t
      (ecase (car exp)
        (:word (literal-type *class-word* exp))
+       (:real (literal-type *class-real* exp))
        ((:var :ctor)                    ; [Rule 2]
         (let* ((name (second exp))
                (valstr (lookup-long-vid c name exp)))
@@ -477,13 +477,13 @@ pattern for match checking."
 (defun elab-pat-1 (c pat)
   (cond
     ((integerp pat) (values nil (literal-type *class-int* pat) (list :const pat))) ; [Rule 33]
-    ((floatp pat) (elab-error pat "real constant in pattern"))
     ((stringp pat) (values nil (literal-type *class-string* pat) (list :const pat)))
     ((characterp pat) (values nil (literal-type *class-char* pat) (list :const pat)))
     ((eq pat :wild) (values nil (fresh-tvar) :any)) ; [Rule 32]
     (t
      (ecase (car pat)
        (:word (values nil (literal-type *class-word* pat) (list :const (list :word (second pat)))))
+       (:real (elab-error pat "real constant in pattern"))
        ((:pat-var :pat-ctor) (elab-pat-id c pat))
        (:pat-app (elab-pat-constructor c pat (second (second pat)) (second pat) (third pat)))
        (:pat-cons
@@ -622,7 +622,7 @@ checking the vectors of each length are a constructor, one of infinitely many."
   (cond
     ((atom exp) t)
     (t (case (car exp)
-         ((:var :ctor :fn :selector :unit :word) t)
+         ((:var :ctor :fn :selector :unit :word :real) t)
          ((:tuple :list) (every (lambda (item) (nonexpansive-p c item)) (rest exp)))
          (:record (every (lambda (field) (nonexpansive-p c (second field))) (rest exp)))
          (:typed (nonexpansive-p c (second exp)))
@@ -1075,12 +1075,16 @@ then."
 ;;;; Top-level declarations
 
 (defun literal-range (instance)
-  "The (low . high) range of the values of the integer or word type named
-INSTANCE (see TYNAME-INSTANCE-NAME), or NIL if it is unbounded or not one."
+  "The (low . high) range of the values of the integer, word or real type named
+INSTANCE (see TYNAME-INSTANCE-NAME), or NIL if it is unbounded or not one.
+(The lexer refuses constants beyond the doubles.)"
   (flet ((signed (bits) (cons (- (ash 1 (1- bits))) (1- (ash 1 (1- bits)))))
          (unsigned (bits) (cons 0 (1- (ash 1 bits)))))
     (cond ((string= instance "int") (cons cl-sml::+sml-min-int+ cl-sml::+sml-max-int+))
           ((string= instance "word") (unsigned cl-sml::+sml-word-size+))
+          ;; What rounds to an infinity is out of the range.
+          ((string= instance "real32") (let ((max (- (ash 1 128) (ash 1 103) 1)))
+                                         (cons (- max) max)))
           ((cl-sml::sml-int-type-bits instance) (signed (cl-sml::sml-int-type-bits instance)))
           ((cl-sml::sml-word-type-bits instance)
            (unsigned (cl-sml::sml-word-type-bits instance))))))
@@ -1089,13 +1093,14 @@ INSTANCE (see TYNAME-INSTANCE-NAME), or NIL if it is unbounded or not one."
   "[Section 2.2, Appendix E.1] A special constant must denote a value of its type."
   (let ((value (cond ((integerp node) node)
                      ((and (consp node) (eq (car node) :word) (integerp (second node)))
-                      (second node))))
+                      (second node))
+                     ((and (consp node) (eq (car node) :real)) (rational (second node)))))
         (type (repr type)))
     (when (and value (consp type) (eq (car type) :con))
       (let ((range (literal-range (tyname-instance-name (second type)))))
         (when (and range (not (<= (car range) value (cdr range))))
-          (elab-error node "constant ~D is out of the range of type ~A"
-                      value (tyname-name (second type))))))))
+          (elab-error node "constant ~A is out of the range of type ~A"
+                      (if (integerp value) value (second node)) (tyname-name (second type))))))))
 
 (defun structure-level-dec-p (dec)
   "Is DEC one that only structure-level declarations may have, not a core

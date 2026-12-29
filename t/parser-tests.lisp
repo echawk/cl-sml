@@ -57,17 +57,17 @@
   (is (equal '(:app (:var "f") -1) (parse-exp "f ~1"))))
 
 (test lex-real-constants
-  (is (= 3.8d0 (parse-exp "3.8")))
-  (is (= -0.5d0 (parse-exp "~0.5")))
-  (is (= 1000 (rational (parse-exp "1E3"))))
-  (is (= (expt 10 10) (rational (parse-exp "1e10"))))
-  (is (= (expt 10 22) (rational (parse-exp "1E22"))))
-  (is (= -2500 (rational (parse-exp "~2.5e3"))))
+  (is (equal '(:real 3.8d0) (parse-exp "3.8")))
+  (is (equal '(:real -0.5d0) (parse-exp "~0.5")))
+  (is (= 1000 (rational (second (parse-exp "1E3")))))
+  (is (= (expt 10 10) (rational (second (parse-exp "1e10")))))
+  (is (= (expt 10 22) (rational (second (parse-exp "1E22")))))
+  (is (= -2500 (rational (second (parse-exp "~2.5e3")))))
   ;; The nearest doubles, whatever the host's reader would make of them.
-  (is (= 2833419889721787/18889465931478580854784 (rational (parse-exp "1.5E~7"))))
-  (is (= 3602879701896397/36028797018963968 (rational (parse-exp "0.1"))))
-  (is (= 99999999999999991611392 (rational (parse-exp "1E23"))))
-  (is (eql 0.0015d0 (parse-exp "1.5E~3")))
+  (is (= 2833419889721787/18889465931478580854784 (rational (second (parse-exp "1.5E~7")))))
+  (is (= 3602879701896397/36028797018963968 (rational (second (parse-exp "0.1")))))
+  (is (= 99999999999999991611392 (rational (second (parse-exp "1E23")))))
+  (is (equal '(:real 0.0015d0) (parse-exp "1.5E~3")))
   (signals sml-syntax-error (parse-exp "1E400"))
   ;; `1.` and `.5` are not reals.
   (is (equal '(:app (:var "f") 1) (parse-exp "f 1"))))

@@ -1647,6 +1647,60 @@ structure X = R (type t = int) structure Z = R3 (type t = int);
 val _ = print (X.f (Sequent.mk 4) ^ Z.f (Z.g (Sequent.mk 4)) ^ \"\\n\");
 val _ = print ((case Z.g (Sequent.mk 4) of Z.>> (_, 5) => \"ok\" | _ => \"bad\") ^ (case Z.g (Sequent.mk 4) of Sequent.>> (_, 5) => \"ok\" | _ => \"bad\") ^ \"\\n\");"))))
 
+(test rebound-basis-names-in-later-units
+  ;; Names whose basis binding the compiler knows are not special.
+  (let ((definitions "structure Int = struct open Int fun toString (_ : int) = \"mine\" end
+fun map _ = \"map\" 
+structure Str = struct val size = 5 end")
+        (uses "val _ = print (Int.toString 3 ^ map 1 ^ \"\\n\")
+functor I () = struct open Int val b = 1 end
+structure A = I () val _ = print (A.toString 3 ^ \"\\n\")
+functor I2 () = struct local open Int in val x = toString 3 end end
+structure A = I2 () val _ = print (A.x ^ \"\\n\")
+structure B = struct open Int end val _ = print (B.toString 3 ^ \"\\n\")
+functor I3 () = struct open String val b = 1 end
+structure C = I3 () val _ = print (Int.toString (C.size \"abc\") ^ C.concat [\"a\", \"b\"] ^ \"\\n\")")
+        (expected (lines "minemap" "mine" "mine" "mine" "mineab")))
+    (is (string= expected (run-sml definitions uses)))
+    (is (string= expected (run-sml (format nil "~A~%~A" definitions uses))))))
+
+(test signatures-mean-what-their-names-did
+  ;; MLton: `signature PERVASIVE_REAL = REAL' comes before its own REAL.
+  (is (string= (lines "3.03")
+               (run-sml
+   "signature PR = REAL
+signature REAL = sig val z : int end
+signature Q = sig structure R : REAL include REAL end
+signature REAL = sig val w : int end
+functor F (Real : sig include PR val one : real end) = struct
+  local open Real in val f = fromLargeInt end
+end
+structure X = F (open Real val one = 1.0)
+functor G (Y : Q) = struct val a = 1 local open Y in val b = z + R.z end end
+structure Z = G (val z = 1 structure R = struct val z = 2 end)
+val _ = print (Real.toString (X.f 3) ^ Int.toString Z.b ^ \"\\n\")"))))
+
+(test datatypes-replicated-by-let
+  ;; MLton's makeDiagEIW: `let datatype z = datatype DiagEIW.t in ... end'.
+  (is (string= (lines "2" "55" "9true")
+               (run-sml
+   "structure S = struct
+structure D = struct datatype t = Er | Ig | Wa of int end
+fun f d = SOME (let datatype z = datatype D.t in case d of Er => [Er, Ig] | Ig => [Ig, Wa 1] | Wa n => [Wa n, Er] end)
+end
+val _ = print (Int.toString (length (valOf (S.f (S.D.Wa 3)))) ^ \"\\n\")
+functor F (X : sig datatype u = P of int | Q end) = struct
+  datatype v = V of int * int | W
+  fun g x = let datatype z = datatype X.u in case x of P n => n | Q => 0 end
+  fun h x = let datatype z = datatype v in case x of V (a, b) => V (b, a) | W => V (1, 2) end
+end
+structure Y = struct datatype u = P of int | Q end
+structure X = F (Y)
+val _ = print (Int.toString (X.g (Y.P 4) + (case X.h (X.V (1, 5)) of X.V (a, b) => a * 10 + b | _ => 0)) ^ \"\\n\")
+fun k x = let datatype l = L of int | N in let fun L2 y = L y datatype l2 = datatype l in case L2 x of L n => n | N => 0 end  end
+fun m x = let val LESS2 = 1 datatype o' = datatype General.order datatype b = datatype bool in case x of LESS => true | _ => false end
+val _ = print (Int.toString (k 9) ^ Bool.toString (m LESS) ^ \"\\n\")"))))
+
 (test local-structures-do-not-replace-outer-ones
   ;; HOL's theory scripts: `local structure Parse = struct open Parse ... end in
   ;; ... end'.
@@ -2024,7 +2078,7 @@ val () = print (String.concatWith \" \" (map (Int.toString o R.f) [T.A (1, 2), T
 
 (test programs-that-check-themselves
   ;; Each prints what it finds wrong, and then "done".
-  (dolist (name '("same-name" "basis-corners"))
+  (dolist (name '("same-name" "basis-corners" "real32"))
     (let ((source (uiop:read-file-string
                    (asdf:system-relative-pathname
                     "cl-sml" (format nil "t/testdata/programs/~A.sml" name)))))
